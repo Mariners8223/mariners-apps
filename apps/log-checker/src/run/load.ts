@@ -23,6 +23,8 @@ export interface Run {
   dsKind: "first" | "ni" | null;
   /** False when both logs are here but their clocks could not be lined up. The DS log then starts at 0 too. */
   aligned: boolean;
+  /** False when not aligned, or aligned by a single shared moment. Then link nothing between the logs. */
+  alignmentSure: boolean;
 }
 
 export interface InputFile {
@@ -90,12 +92,18 @@ export async function loadRun(files: InputFile[]): Promise<{ run: Run; files: Fi
   const dsLog = events === undefined ? ds?.log : addEvents(events, ds);
 
   let aligned = true;
+  let alignmentSure = true;
   if (robot !== undefined && dsLog !== undefined) {
-    const offset = alignOffset(phasesToCompare(robot.log), phasesToCompare(dsLog), { robot: robot.log, ds: dsLog });
-    aligned = offset !== null;
-    if (offset !== null) shift(dsLog, offset);
+    const alignment = alignOffset(phasesToCompare(robot.log), phasesToCompare(dsLog), { robot: robot.log, ds: dsLog });
+    aligned = alignment !== null;
+    alignmentSure = alignment?.sure ?? false;
+    if (alignment !== null) shift(dsLog, alignment.offset);
     const dsStatus = (ds ?? events)!.status;
-    dsStatus.message += aligned ? ", clocks lined up" : ", but the clocks could not be lined up";
+    dsStatus.message += !aligned
+      ? ", but the clocks could not be lined up"
+      : alignmentSure
+        ? ", clocks lined up"
+        : ", clocks probably lined up";
   }
 
   const run: Run = {
@@ -103,6 +111,7 @@ export async function loadRun(files: InputFile[]): Promise<{ run: Run; files: Fi
     ds: dsLog === undefined ? null : makeSource(dsLog),
     dsKind: ds?.kind ?? (dsLog === undefined ? null : "ni"),
     aligned,
+    alignmentSure,
   };
   return { run, files: statuses };
 }

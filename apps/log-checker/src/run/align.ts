@@ -18,13 +18,22 @@ interface Match {
   offset: number;
   /** Difference for each matched moment. */
   differences: number[];
+  /** Robot time of each matched moment. */
+  times: number[];
   /** Sum of how far each matched moment is off. */
   error: number;
   matchesEnd: boolean;
 }
 
+export interface Alignment {
+  /** Add this to DS times to get robot times. */
+  offset: number;
+  /** False when only one moment is in both logs. Unrelated logs can match like that by chance. */
+  sure: boolean;
+}
+
 /**
- * The number to add to DS times to get robot times, or null without a confident match.
+ * How to line up the clocks, or null without a confident match.
  * An edge at -Infinity or Infinity was cut off by the start or end of the log and is not compared.
  * `spans` is what each log covers. Without it, the logs are taken to cover just their phases.
  */
@@ -32,7 +41,7 @@ export function alignOffset(
   robot: Phase[],
   ds: Phase[],
   spans: { robot: Interval; ds: Interval } = { robot: extent(robot), ds: extent(ds) },
-): number | null {
+): Alignment | null {
   const robotMoments = moments(robot);
   const dsMoments = moments(ds);
   const smaller = Math.min(count(robotMoments), count(dsMoments));
@@ -54,7 +63,10 @@ export function alignOffset(
     (match) =>
       score(match) === score(best) && Math.abs(match.offset - best.offset) > SAME_ANSWER && isPossible(match),
   );
-  return isTied ? null : median(best.differences);
+  if (isTied) return null;
+  // A mode change is matched as an end and a start, but it is still one moment.
+  const sure = Math.max(...best.times) - Math.min(...best.times) > MATCH_WITHIN;
+  return { offset: median(best.differences), sure };
 }
 
 function extent(phases: Phase[]): Interval {
@@ -111,7 +123,7 @@ const count = (all: Moments) => [...all.values()].reduce((n, times) => n + times
 
 /** Pairs each robot moment with the nearest free DS moment of the same kind. */
 function tryOffset(offset: number, robot: Moments, ds: Moments): Match {
-  const match: Match = { offset, differences: [], error: 0, matchesEnd: false };
+  const match: Match = { offset, differences: [], times: [], error: 0, matchesEnd: false };
   for (const [key, robotTimes] of robot) {
     const dsTimes = ds.get(key) ?? [];
     let free = 0;
@@ -121,6 +133,7 @@ function tryOffset(offset: number, robot: Moments, ds: Moments): Match {
       while (free + 1 < dsTimes.length && errorAt(free + 1) < errorAt(free)) free++;
       if (free === dsTimes.length || errorAt(free) > MATCH_WITHIN) continue;
       match.differences.push(r - dsTimes[free]);
+      match.times.push(r);
       match.error += errorAt(free);
       if (key.startsWith("end")) match.matchesEnd = true;
       free++;

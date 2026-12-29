@@ -42,10 +42,13 @@ describe("which file is which", () => {
 
   test("one log is enough, and none is no error", async () => {
     const robot = await robotRun(() => {});
-    expect(robot).toMatchObject({ ds: null, dsKind: null, aligned: true });
+    expect(robot).toMatchObject({ ds: null, dsKind: null, aligned: true, alignmentSure: true });
     const ds = await dsRun(() => {});
-    expect(ds).toMatchObject({ robot: null, dsKind: "first", aligned: true });
-    expect(await loadRun([])).toEqual({ run: { robot: null, ds: null, dsKind: null, aligned: true }, files: [] });
+    expect(ds).toMatchObject({ robot: null, dsKind: "first", aligned: true, alignmentSure: true });
+    expect(await loadRun([])).toEqual({
+      run: { robot: null, ds: null, dsKind: null, aligned: true, alignmentSure: true },
+      files: [],
+    });
   });
 
   test("a robot log without an enabled field has no phases", async () => {
@@ -160,7 +163,7 @@ describe("times and modes", () => {
     const robot = robotLog((w) => w.put("/Motors/A/Temperature", "double", 620, 40), shifted(match, 500), 500);
     const ds = dsLog((w) => w.put("DS:/Dscomm/X", "double", 9000, 1), shifted(match, 9100), 9000);
     const { run } = await loadRun([file("r.wpilog", robot), file("d.wpilog", ds)]);
-    expect(run.aligned).toBe(true);
+    expect(run).toMatchObject({ aligned: true, alignmentSure: true });
     expect(run.robot!.log).toMatchObject({ start: 0, end: 163 });
     expect(run.robot!.find("Motors/A/Temperature")!.t).toEqual([120]);
     expect(run.robot!.phases).toEqual(match);
@@ -174,7 +177,7 @@ describe("times and modes", () => {
     const robot = robotLog(() => {}, p([10, 20, "teleop"]));
     const ds = dsLog(() => {}, shifted(p([10, 20, "teleop"], [30, 40, "teleop"], [50, 60, "teleop"]), 1000), 1000);
     const { run, files } = await loadRun([file("r.wpilog", robot), file("d.wpilog", ds)]);
-    expect(run.aligned).toBe(false);
+    expect(run).toMatchObject({ aligned: false, alignmentSure: false });
     expect(run.ds!.log).toMatchObject({ start: 0, end: 60 });
     expect(run.ds!.phases![0]).toEqual({ start: 10, end: 20, mode: "teleop" });
     expect(files[1]).toEqual({ name: "d.wpilog", ok: true, message: "OK, but the clocks could not be lined up" });
@@ -227,8 +230,10 @@ describe("times and modes", () => {
   test("robot code restarted mid-match", async () => {
     // The new program starts at DS time 80 and needs a moment to hear that it is enabled.
     const robot = robotLog(() => {}, p([5.4, 88, "teleop"]), 5);
-    const { run } = await loadRun([file("r.wpilog", robot), file("d.wpilog", dsLog(() => {}, match))]);
-    expect(run.aligned).toBe(true);
+    const { run, files } = await loadRun([file("r.wpilog", robot), file("d.wpilog", dsLog(() => {}, match))]);
+    // Only the last disable is in both logs, so this is likely but not certain.
+    expect(run).toMatchObject({ aligned: true, alignmentSure: false });
+    expect(files[1]).toEqual({ name: "d.wpilog", ok: true, message: "OK, clocks probably lined up" });
     expect(run.ds!.phases).toEqual(close(shifted(match, -80)));
   });
 
@@ -272,27 +277,40 @@ describe("alignOffset", () => {
   const none = { start: -Infinity, end: Infinity };
 
   test("aligns two matching phases", () => {
-    expect(alignOffset(match, p([110, 125, "auto"], [128, 263, "teleop"]))).toBeCloseTo(-100, 2);
+    expect(alignOffset(match, p([110, 125, "auto"], [128, 263, "teleop"]))?.offset).toBeCloseTo(-100, 2);
+  });
+
+  test("is sure only with two or more shared moments", () => {
+    expect(alignOffset(match, shifted(match, 100))?.sure).toBe(true);
+    const spans = { robot: { start: 0, end: 63 }, ds: { start: 0, end: 170 } };
+    expect(alignOffset(p([-Infinity, 63, "teleop"]), match, spans)?.sure).toBe(false);
+    expect(alignOffset(p([-Infinity, 5, "auto"], [8, Infinity, "teleop"]), match, spans)).toEqual({ offset: -20, sure: true });
+  });
+
+  test("a mode change is one moment, not two", () => {
+    const robot = p([-Infinity, 15, "auto"], [15, Infinity, "teleop"]);
+    const spans = { robot: { start: 0, end: 60 }, ds: { start: 0, end: 170 } };
+    expect(alignOffset(robot, p([10, 25, "auto"], [25, 163, "teleop"]), spans)).toEqual({ offset: -10, sure: false });
   });
 
   test("takes the median of the differences", () => {
     const ds = p([110.02, 125.04, "auto"], [128.02, 263.02, "teleop"]);
-    expect(alignOffset(match, ds)).toBeCloseTo(-100.02, 5);
+    expect(alignOffset(match, ds)?.offset).toBeCloseTo(-100.02, 5);
   });
 
   test("aligns when the robot log covers only part of the match", () => {
     const robot: Phase[] = [{ start: none.start, end: 63, mode: "teleop" }];
-    expect(alignOffset(robot, match, { robot: { start: 0, end: 63 }, ds: { start: 0, end: 170 } })).toBeCloseTo(-100, 5);
+    expect(alignOffset(robot, match, { robot: { start: 0, end: 63 }, ds: { start: 0, end: 170 } })?.offset).toBeCloseTo(-100, 5);
   });
 
   test("a mode change without a disable matches one with a short gap", () => {
     const robot = p([10, 25, "auto"], [25, 100, "teleop"]);
-    expect(alignOffset(robot, p([110, 125, "auto"], [125.02, 200, "teleop"]))).toBeCloseTo(-100, 1);
+    expect(alignOffset(robot, p([110, 125, "auto"], [125.02, 200, "teleop"]))?.offset).toBeCloseTo(-100, 1);
   });
 
   test("extra practice before the match does not matter", () => {
     const ds = p([10, 17, "teleop"], [300, 315, "auto"], [318, 453, "teleop"], [600, 607, "test"]);
-    expect(alignOffset(match, ds)).toBeCloseTo(-290, 5);
+    expect(alignOffset(match, ds)?.offset).toBeCloseTo(-290, 5);
   });
 
   test("no confident match", () => {
@@ -312,7 +330,7 @@ describe("alignOffset", () => {
   test("time outside either log is not a contradiction", () => {
     const spans = { robot: { start: 0, end: 170 }, ds: { start: 100, end: 400 } };
     const ds = p([110, 125, "auto"], [128, 263, "teleop"], [300, 390, "teleop"]);
-    expect(alignOffset(match, ds, spans)).toBeCloseTo(-100, 5);
+    expect(alignOffset(match, ds, spans)?.offset).toBeCloseTo(-100, 5);
     // The same logs, but now the robot log covers the last phase without showing it.
     expect(alignOffset(match, ds, { ...spans, robot: { start: 0, end: 400 } })).toBeNull();
   });

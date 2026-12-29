@@ -157,11 +157,16 @@ export interface Source {
   find<T extends Value>(...names: string[]): Series<T> | null;   // first name present; ignores case and "_"
   names(prefix: string): string[];
 }
-export interface Run { robot: Source | null; ds: Source | null; dsKind: "first" | "ni" | null; aligned: boolean }
+export interface Run {
+  robot: Source | null; ds: Source | null; dsKind: "first" | "ni" | null;
+  aligned: boolean;                                              // false: both logs loaded, clocks not lined up
+  alignmentSure: boolean;                                        // false: not aligned, or by one shared moment only
+}
 export interface InputFile { name: string; data: Uint8Array }
 export interface FileStatus { name: string; ok: boolean; message: string }
 export async function loadRun(files: InputFile[]): Promise<{ run: Run; files: FileStatus[] }>;
-export function alignOffset(robot: Phase[], ds: Phase[]): number | null; // add to DS times
+export function alignOffset(robot: Phase[], ds: Phase[], spans?: { robot: Interval; ds: Interval }):
+  { offset: number; sure: boolean } | null;                      // add offset to DS times
 export function phaseLabel(phases: Phase[], t: number): string;          // "Teleop 0:42", "Disabled"
 // tests/support/runs.ts
 export function robotRun(build: (w: WpilogWriter) => void, enabled?: Phase[]): Promise<Run>; // default: teleop 10-60 s
