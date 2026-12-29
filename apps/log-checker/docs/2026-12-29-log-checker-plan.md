@@ -224,7 +224,7 @@ export const limits = {
   vision: { rejectWarn: 0.5, rejectSerious: 0.8, minResults: 20, dropSeriousSec: 2, expectedReasons: ["Spinning Too Fast"] },
   battery: { warnV: 8, seriousV: 7, restingV: 12.3, restingWindowSec: 5 },
   motors: { totalA: 180, totalForSec: 1, partnerRatio: 1.5, partnerMin: 3, hotWarnC: 70, hotSeriousC: 90, frozenSec: 2 },
-  connection: { delayMs: 50, loss: 0.1, forSec: 1 },
+  connection: { delayMs: 50, loss: 0.1, forSec: 1, lostLoss: 0.99, lostForSec: 0.5 },
   loops: { slowMs: 25, slowShare: 0.05 },
   linkSec: 2,
 };
@@ -328,7 +328,9 @@ export function buildReport(run: Run, checks?: Check[], limits?: Limits): Report
 test("serious first, then warning, then note; by time inside each");
 test("same key from both logs becomes one item");
 test("nearby items point at each other", () => expect(item.related[0].text).toBe("Happened within 2 s of: Battery dipped to 6.6 V for 0.4 s"));
-test("whole-match items are never linked"); test("robot and DS items are not linked when clocks are not aligned");
+test("whole-match items are never linked"); test("robot and DS items are linked only when run.alignmentSure");
+test("one shared moment", () => expect(r.messages).toContain("The two logs' clocks were lined up from a single moment, so nothing is linked between them."));
+test("different matches", () => expect(r.messages).toContain("These logs are from different matches (robot: 12, Driver Station: 14), so nothing is linked between them.")); // replaces the "couldn't line up" message
 test("camera drop hides its own Disconnected alert");
 test("a crashing check is listed as skipped and the rest still report", () => expect(r.skipped).toContainEqual({ group:"can", what:"boom", why:"This check failed on this log" }));
 test("never enabled", () => expect(r.messages).toContain("The robot was never enabled in this log, so most checks had nothing to look at."));

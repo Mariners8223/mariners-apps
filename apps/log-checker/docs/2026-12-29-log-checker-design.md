@@ -69,7 +69,7 @@ AdvantageScope already shows both logs, but someone has to know what to look for
 - Field names can start with `/` or `NT:/AdvantageKit/`. The second form is what logs recorded through AdvantageScope use, including the team's older test logs.
 - A log cut off at the end (robot lost power) is read up to the cut, with a note.
 
-**Lining up the clocks:** the two logs use different clocks. The page matches the moments the robot was enabled, disabled or changed mode in both logs. If there is no confident match, it says so, shows both lists and links nothing between the logs.
+**Lining up the clocks:** the two logs use different clocks. The page matches the moments the robot was enabled, disabled or changed mode in both logs. If there is no confident match, it says so, shows both lists and links nothing between the logs. (Added while building) Logs that contradict each other are never lined up. If only one moment matches, as after a mid-match code restart, the times are lined up but nothing is linked. If the two logs state different match numbers, the page says they are from different matches.
 
 ## Checks
 
