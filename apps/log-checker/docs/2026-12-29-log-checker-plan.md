@@ -161,6 +161,7 @@ export interface Run {
   robot: Source | null; ds: Source | null; dsKind: "first" | "ni" | null;
   aligned: boolean;                                              // false: both logs loaded, clocks not lined up
   alignmentSure: boolean;                                        // false: not aligned, or by one shared moment only
+  matchMismatch: { robot: number; ds: number } | null;           // the logs name different matches; then not aligned
 }
 export interface InputFile { name: string; data: Uint8Array }
 export interface FileStatus { name: string; ok: boolean; message: string }

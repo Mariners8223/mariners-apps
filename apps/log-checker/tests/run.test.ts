@@ -42,11 +42,11 @@ describe("which file is which", () => {
 
   test("one log is enough, and none is no error", async () => {
     const robot = await robotRun(() => {});
-    expect(robot).toMatchObject({ ds: null, dsKind: null, aligned: true, alignmentSure: true });
+    expect(robot).toMatchObject({ ds: null, dsKind: null, aligned: true, alignmentSure: true, matchMismatch: null });
     const ds = await dsRun(() => {});
     expect(ds).toMatchObject({ robot: null, dsKind: "first", aligned: true, alignmentSure: true });
     expect(await loadRun([])).toEqual({
-      run: { robot: null, ds: null, dsKind: null, aligned: true, alignmentSure: true },
+      run: { robot: null, ds: null, dsKind: null, aligned: true, alignmentSure: true, matchMismatch: null },
       files: [],
     });
   });
@@ -270,6 +270,51 @@ describe("times and modes", () => {
     );
     expect(run.aligned).toBe(true);
     expect(run.ds!.phases![1]).toEqual(close(p([-52, 83, "teleop"]))[0]);
+  });
+});
+
+describe("match numbers", () => {
+  const withNumbers = (name: string, numbers: number[]) => (w: WpilogWriter) =>
+    numbers.forEach((n, i) => w.put(name, "int64", i, n));
+  const load = (robot: number[], ds: number[]) =>
+    loadRun([
+      file("r.wpilog", robotLog(withNumbers("/DriverStation/MatchNumber", robot), match)),
+      file("d.wpilog", dsLog(withNumbers("DS:/Dscomm/Control/Robot/MatchInfo/MatchNumber", ds), shifted(match, 100))),
+    ]);
+  const linedUp = { aligned: true, alignmentSure: true, matchMismatch: null };
+
+  test("logs from different matches are not lined up", async () => {
+    const { run, files } = await load([0, 12], [0, 13, 14]);
+    expect(run).toMatchObject({ aligned: false, alignmentSure: false, matchMismatch: { robot: 12, ds: 14 } });
+    expect(run.ds!.log.start).toBe(0);
+    expect(run.ds!.phases).toEqual(shifted(match, 100));
+    expect(files[1]).toEqual({ name: "d.wpilog", ok: true, message: "Match 14, but the robot log is match 12" });
+  });
+
+  test("one shared number is enough", async () => {
+    expect((await load([12], [12])).run).toMatchObject(linedUp);
+    expect((await load([11, 12], [12, 13])).run).toMatchObject(linedUp);
+  });
+
+  test("a missing number or zero says nothing", async () => {
+    expect((await load([12], [])).run).toMatchObject(linedUp);
+    expect((await load([], [12])).run).toMatchObject(linedUp);
+    expect((await load([0], [12])).run).toMatchObject(linedUp);
+    expect((await load([12], [0])).run).toMatchObject(linedUp);
+  });
+
+  test("the older Driver Station says it in its messages", async () => {
+    const loadNi = (text: string) =>
+      loadRun([
+        file("r.wpilog", robotLog(withNumbers("/DriverStation/MatchNumber", [12]), match)),
+        file("d.dslog", niLog(START, 170, match)),
+        file("d.dsevents", dsevents(START, event(START + 1, text))),
+      ]);
+    const other = await loadNi("FMS Connected:   Qualification - 14:1, Field Time: 26/3/7 15:4:33");
+    expect(other.run).toMatchObject({ dsKind: "ni", aligned: false, matchMismatch: { robot: 12, ds: 14 } });
+    expect(other.files[1].message).toBe("Match 14, but the robot log is match 12");
+    expect((await loadNi("FMS Connected:   Qualification - 12:1, Field Time: 26/3/7")).run).toMatchObject(linedUp);
+    expect((await loadNi("Joystick 3 - 14 buttons")).run).toMatchObject(linedUp);
   });
 });
 

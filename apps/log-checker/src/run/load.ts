@@ -25,6 +25,8 @@ export interface Run {
   aligned: boolean;
   /** False when not aligned, or aligned by a single shared moment. Then link nothing between the logs. */
   alignmentSure: boolean;
+  /** Set when the logs name different matches. They are then not aligned. */
+  matchMismatch: { robot: number; ds: number } | null;
 }
 
 export interface InputFile {
@@ -58,6 +60,8 @@ const EVENTS_MARGIN = 10;
  * during a match, its log starts disabled until the program first hears from the Driver Station.
  */
 const STARTUP = 2;
+/** From memory: no real log was available to confirm how the older Driver Station writes this. */
+const NI_MATCH = /FMS Connected:.*?-\s*(\d+)/;
 
 /** Reads the dropped files, oldest first. The newest of each kind is used. */
 export async function loadRun(files: InputFile[]): Promise<{ run: Run; files: FileStatus[] }> {
@@ -93,17 +97,24 @@ export async function loadRun(files: InputFile[]): Promise<{ run: Run; files: Fi
 
   let aligned = true;
   let alignmentSure = true;
+  let matchMismatch: Run["matchMismatch"] = null;
   if (robot !== undefined && dsLog !== undefined) {
-    const alignment = alignOffset(phasesToCompare(robot.log), phasesToCompare(dsLog), { robot: robot.log, ds: dsLog });
+    matchMismatch = compareMatches(robot.log, dsLog);
+    const alignment =
+      matchMismatch === null
+        ? alignOffset(phasesToCompare(robot.log), phasesToCompare(dsLog), { robot: robot.log, ds: dsLog })
+        : null;
     aligned = alignment !== null;
     alignmentSure = alignment?.sure ?? false;
     if (alignment !== null) shift(dsLog, alignment.offset);
     const dsStatus = (ds ?? events)!.status;
-    dsStatus.message += !aligned
-      ? ", but the clocks could not be lined up"
-      : alignmentSure
-        ? ", clocks lined up"
-        : ", clocks probably lined up";
+    if (matchMismatch !== null) {
+      dsStatus.message = `Match ${matchMismatch.ds}, but the robot log is match ${matchMismatch.robot}`;
+    } else if (!aligned) {
+      dsStatus.message += ", but the clocks could not be lined up";
+    } else {
+      dsStatus.message += alignmentSure ? ", clocks lined up" : ", clocks probably lined up";
+    }
   }
 
   const run: Run = {
@@ -112,6 +123,7 @@ export async function loadRun(files: InputFile[]): Promise<{ run: Run; files: Fi
     dsKind: ds?.kind ?? (dsLog === undefined ? null : "ni"),
     aligned,
     alignmentSure,
+    matchMismatch,
   };
   return { run, files: statuses };
 }
@@ -193,6 +205,32 @@ function shift(log: FieldLog, by: number) {
   log.start += by;
   log.end += by;
   for (const series of log.fields.values()) series.t = series.t.map((t) => t + by);
+}
+
+/**
+ * All matches have the same shape, so logs from two of them would line up perfectly.
+ * Only the numbers are compared, because the logs may write the match type differently.
+ */
+function compareMatches(robot: FieldLog, ds: FieldLog): Run["matchMismatch"] {
+  const robotNumbers = matchNumbers(robot);
+  const dsNumbers = matchNumbers(ds);
+  if (robotNumbers.length === 0 || dsNumbers.length === 0) return null;
+  // A set, because the DS log may repeat the number many times a second.
+  const inDs = new Set(dsNumbers);
+  if (robotNumbers.some((number) => inDs.has(number))) return null;
+  return { robot: robotNumbers.at(-1)!, ds: dsNumbers.at(-1)! };
+}
+
+/** The match numbers a log states, in order. Zero means no match. */
+function matchNumbers(log: FieldLog): number[] {
+  const values = (name: string) => log.fields.get(name)?.v ?? [];
+  return [
+    ...values("DriverStation/MatchNumber"),
+    ...values("DS:/Dscomm/Control/Robot/MatchInfo/MatchNumber"),
+    ...values("DSEvents").map((text) => NI_MATCH.exec(String(text))?.[1]),
+  ]
+    .map(Number)
+    .filter((number) => number > 0);
 }
 
 /** Phases as alignOffset wants them: edges that come from the log starting or stopping are infinite. */
