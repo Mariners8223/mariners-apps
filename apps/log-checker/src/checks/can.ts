@@ -30,11 +30,14 @@ export const canCheck: Check = {
       return series ? [{ field, label, series: numbers(series) }] : [];
     });
 
-    const robotUsage = robot === null ? [] : robotPorts.flatMap((port) => portSeries(robot, port, "Utilization"));
+    const robotUsage =
+      robot === null ? [] : robotPorts.flatMap((port) => portSeries(robot, port, "Utilization")).filter(hasValues);
     const [source, from, usage] =
-      robotUsage.length > 0 ? (["robot", robot, robotUsage] as const) : (["ds", ds, dsUsage(ds)] as const);
+      robotUsage.length > 0 ? (["robot", robot, robotUsage] as const) : (["ds", ds, dsUsage(ds).filter(hasValues)] as const);
     if (usage.length === 0) skipped.push({ group: "can", what: "CAN usage", why: "Neither log records it" });
-    if (robotPorts.length === 0 && faults.length === 0) {
+    const records = (port: string) =>
+      ["RX/Errors", "TX/Errors", "InterfaceUp"].some((field) => robot?.find(`SystemStats/Network/CAN${port}/${field}`));
+    if (!robotPorts.some(records) && faults.length === 0) {
       skipped.push({ group: "can", what: "CAN errors", why: "Needs an AdvantageKit log that records them" });
     }
 
@@ -54,6 +57,10 @@ export const canCheck: Check = {
     return { findings, skipped };
   },
 };
+
+function hasValues({ series }: Port): boolean {
+  return series.t.length > 0;
+}
 
 function portsOf(robot: Source): string[] {
   const found = robot.names("SystemStats/Network/CAN").flatMap((name) => PORT_FIELD.exec(name)?.[1] ?? []);
@@ -91,13 +98,15 @@ function usageFindings(
 ): Finding[] {
   const high = spans(series, (v) => v > can.warnPct, can.forSec, phases);
   if (high.length === 0) return [];
-  const serious = spans(series, (v) => v > can.seriousPct, can.forSec, phases).length > 0;
-  const worst = high.reduce((a, b) => (b.max > a.max ? b : a));
+  const severe = spans(series, (v) => v > can.seriousPct, can.forSec, phases);
+  // The title and time must show a period that earned the severity, not a higher but short spike.
+  const earned = high.filter((h) => severe.some((s) => s.start >= h.start && s.end <= h.end));
+  const worst = (earned.length > 0 ? earned : high).reduce((a, b) => (b.max > a.max ? b : a));
   return [
     {
       key: `can.usage.${port}`,
       group: "can",
-      severity: serious ? "serious" : "warning",
+      severity: severe.length > 0 ? "serious" : "warning",
       source,
       title: `CAN port ${port} usage reached ${Math.round(worst.max)}%`,
       detail: [`Above ${can.warnPct}% for ${total(high).toFixed(1)} s in total`],

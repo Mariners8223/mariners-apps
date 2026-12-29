@@ -59,7 +59,7 @@ const EVENTS_MARGIN = 10;
  * An enable this soon after the log starts is not a real one, in seconds. When the robot code restarts
  * during a match, its log starts disabled until the program first hears from the Driver Station.
  */
-export const STARTUP = 2;
+const STARTUP = 2;
 /** From memory: no real log was available to confirm how the older Driver Station writes this. */
 const NI_MATCH = /FMS Connected:.*?-\s*(\d+)/;
 

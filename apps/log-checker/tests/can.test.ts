@@ -60,6 +60,43 @@ describe("usage", () => {
   });
 });
 
+describe("odd values and worst cases", () => {
+  test("NaN and Infinity never become the reported peak", async () => {
+    const run = await robotRun((w) => {
+      busy(75, 2)(w);
+      w.put(`${CAN}/Utilization`, "double", 20.5, Infinity);
+      w.put(`${CAN}/Utilization`, "double", 21, NaN);
+    });
+    const [finding] = check(run).findings;
+    expect(finding).toMatchObject({ severity: "warning", title: "CAN port 0 usage reached 75%" });
+    expect(finding.evidence[0].series.v.every(Number.isFinite)).toBe(true);
+  });
+
+  test("a serious item shows the period that made it serious, not a higher short spike", async () => {
+    const run = await robotRun((w) => {
+      busy(92, 1, 20)(w);
+      busy(75, 1, 30)(w);
+      w.put(`${CAN}/Utilization`, "double", 30.5, 99);
+      w.put(`${CAN}/Utilization`, "double", 30.7, 75);
+    });
+    expect(check(run).findings).toMatchObject([
+      { severity: "serious", title: "CAN port 0 usage reached 92%", at: { start: 20, end: 21 }, count: 2 },
+    ]);
+  });
+
+  test("usage without error, interface or fault fields lists CAN errors as skipped", async () => {
+    expect(check(await robotRun(busy(40, 1))).skipped).toMatchObject([{ group: "can", what: "CAN errors" }]);
+  });
+
+  test.each(["RX/Errors", "InterfaceUp"])("with %s, CAN errors are not skipped", async (field) => {
+    const run = await robotRun((w) => {
+      busy(40, 1)(w);
+      w.put(`${CAN}/${field}`, "int64", 0, 0);
+    });
+    expect(check(run).skipped).toEqual([]);
+  });
+});
+
 describe("errors and faults", () => {
   const used = (w: WpilogWriter) => w.put(`${CAN}/Utilization`, "double", 0, 40);
 

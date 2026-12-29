@@ -120,11 +120,42 @@ describe("before the first enable", () => {
     expect(f).toEqual([]);
   });
 
-  test("is skipped when the log starts enabled, or all but", async () => {
-    for (const start of [0, 0.5]) {
-      const run = await robotRun((w) => w.put(VOLTS, "double", 0, 12.1), [{ start, end: 60, mode: "teleop" }]);
-      expect(check(run)).toEqual({ findings: [], skipped: [] });
-    }
+  test.each([0, 0.5])("is listed as skipped when the first enable is at %s s", async (start) => {
+    const run = await robotRun((w) => w.put(VOLTS, "double", 0, 12.1), [{ start, end: 60, mode: "teleop" }]);
+    expect(check(run)).toMatchObject({ findings: [], skipped: [{ group: "power", what: "Battery before first enable" }] });
+  });
+
+  test("is listed as skipped without voltage before the first enable", async () => {
+    const result = check(await robotRun((w) => w.put(VOLTS, "double", 20, 12.1)));
+    expect(result.findings).toEqual([]);
+    expect(result.skipped).toMatchObject([
+      { what: "Battery before first enable", why: "No voltage was recorded before the first enable" },
+    ]);
+  });
+});
+
+describe("the worst case", () => {
+  const FLAG = "/SystemStats/BrownedOut";
+
+  test("is a dip that earned the severity, not a deeper one without a brownout", async () => {
+    const f = await findings((w) => {
+      dip(7.5, 0.4, 20)(w);
+      dip(7.2, 0.4, 30)(w);
+      w.put(FLAG, "boolean", 0, false);
+      w.put(FLAG, "boolean", 20.1, true);
+      w.put(FLAG, "boolean", 20.2, false);
+    });
+    expect(f).toMatchObject([
+      { severity: "serious", title: "Battery dipped to 7.5 V for 0.4 s", at: { start: 20, end: 20.4 }, count: 2 },
+    ]);
+  });
+
+  test.each([
+    [6.96, "serious", "6.96"],
+    [6.999, "serious", "6.99"],
+    [7.96, "warning", "7.96"],
+  ])("%s V is not rounded up to its limit", async (volts, severity, shown) => {
+    expect(await findings(dip(volts))).toMatchObject([{ severity, title: `Battery dipped to ${shown} V for 0.4 s` }]);
   });
 });
 
@@ -144,6 +175,51 @@ describe("sources", () => {
       { name: "ds.wpilog", data: dsLog((w) => w.put(DS_VOLTS, "double", 0, 6)) },
     ];
     expect(check((await loadRun(files)).run).findings).toEqual([]);
+  });
+
+  const FLAG = "/SystemStats/BrownedOut";
+  const brownout = (w: WpilogWriter) => {
+    w.put(FLAG, "boolean", 0, false);
+    w.put(FLAG, "boolean", 20, true);
+    w.put(FLAG, "boolean", 21, false);
+  };
+  const dsVolts = (w: WpilogWriter) => {
+    w.put(DS_VOLTS, "double", 0, 12.6);
+    w.put(DS_VOLTS, "double", 30, 7.5);
+    w.put(DS_VOLTS, "double", 31, 12.6);
+  };
+  const both = async (robot: (w: WpilogWriter) => void) => {
+    const files = [
+      { name: "robot.wpilog", data: robotLog(robot) },
+      { name: "ds.wpilog", data: dsLog(dsVolts) },
+    ];
+    return (await loadRun(files)).run;
+  };
+
+  test.each([
+    ["no", brownout],
+    ["only unusable", (w: WpilogWriter) => (brownout(w), w.put(VOLTS, "double", 0, 0), w.put(VOLTS, "double", 5, NaN))],
+  ])("a robot log with %s voltage leaves voltage to the DS log and keeps its brownout flag", async (_, robot) => {
+    const run = await both(robot);
+    expect(run.alignmentSure).toBe(true);
+    const result = check(run);
+    expect(result.findings).toMatchObject([{ key: "battery.dip", source: "ds", severity: "serious", count: 2 }]);
+    expect(result.skipped).toEqual([]);
+  });
+
+  test("a flag from a log that cannot be lined up is reported on its own", async () => {
+    const run = await both(brownout);
+    run.alignmentSure = false;
+    expect(check(run).findings).toMatchObject([
+      { key: "battery.dip", source: "ds", severity: "warning", count: 1, at: { start: 30, end: 31 } },
+      { key: "battery.brownout", source: "robot", severity: "serious", title: "Brownout for 1.0 s" },
+    ]);
+  });
+
+  test("brownouts are reported when no log has voltage", async () => {
+    const result = check(await robotRun(brownout));
+    expect(result.findings).toMatchObject([{ severity: "serious", title: "Brownout for 1.0 s" }]);
+    expect(result.skipped).toMatchObject([{ group: "power", what: "Battery voltage" }]);
   });
 
   test("no voltage is listed as skipped", async () => {

@@ -1,0 +1,17 @@
+import { expect, test } from "vitest";
+import { spans } from "../src/checks/spans.ts";
+
+const high = (v: number) => v > 0;
+
+test("a period of exactly minSec counts, a shorter one does not", () => {
+  // 0.1 + 0.2 style rounding must not lose a period that is exactly long enough.
+  const series = { t: [0, 20, 20.5, 30, 30.499], v: [0, 1, 0, 1, 0] };
+  expect(spans(series, high, 0.5, [{ start: 10, end: 60 }])).toMatchObject([{ start: 20, end: 20.5 }]);
+});
+
+test("intervals that touch give one period, intervals apart give two", () => {
+  const series = { t: [0], v: [1] };
+  const touching = [{ start: 10, end: 20 }, { start: 20, end: 30 }];
+  expect(spans(series, high, 15, touching)).toEqual([{ start: 10, end: 30, min: 1, max: 1 }]);
+  expect(spans(series, high, 0, [{ start: 10, end: 20 }, { start: 21, end: 30 }])).toHaveLength(2);
+});

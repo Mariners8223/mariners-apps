@@ -1,10 +1,10 @@
 import type { Limits } from "../limits.ts";
 import { type Series, valueAt } from "../model.ts";
-import { type Run, type Source, STARTUP } from "../run/load.ts";
+import type { Run, Source } from "../run/load.ts";
 import type { Interval, Phase } from "../run/phases.ts";
 import { motorNames, shortName } from "./motorNames.ts";
 import { flags, held, numbers, spans } from "./spans.ts";
-import type { Check, Evidence, Finding } from "./types.ts";
+import type { Check, CheckResult, Evidence, Finding, Skipped } from "./types.ts";
 
 const VOLTAGE = ["SystemStats/BatteryVoltage", "DS:/Dscomm/Status/Power/Battery", "DSLog/BatteryVoltage"];
 const BROWNOUT = [
@@ -30,46 +30,64 @@ interface Dip extends Interval {
 export const batteryCheck: Check = {
   id: "battery",
   group: "power",
-  run(run, limits) {
-    const data = pickSource(run);
-    if (data === null) {
-      return { findings: [], skipped: [{ group: "power", what: "Battery voltage", why: "Neither log records it" }] };
+  run(run, limits): CheckResult {
+    const findings: Finding[] = [];
+    const skipped: Skipped[] = [];
+    // The robot log if it has usable data, else the DS log.
+    const logs = readLogs(run);
+    const volts = logs.find((log) => log.volts.t.length > 0);
+    const flag = volts?.brownout.t.length ? volts : logs.find((log) => log.brownout.t.length > 0);
+    if (volts === undefined) {
+      skipped.push({ group: "power", what: "Battery voltage", why: "Neither log records a usable voltage" });
     }
-    const phases = data.from.phases;
-    const findings = phases === null ? [] : [...dipFindings(data, phases, limits), ...restingFindings(data, phases, limits)];
-    return { findings, skipped: [] };
+
+    const main = volts ?? flag;
+    if (main === undefined) return { findings, skipped };
+    // Times from two logs can only be put together when their clocks surely match.
+    const apart = flag !== undefined && flag !== main && !run.alignmentSure;
+    findings.push(...dipFindings("battery.dip", main, apart ? undefined : flag, limits));
+    if (apart) {
+      findings.push(...dipFindings("battery.brownout", { ...flag, volts: { t: [], v: [] } }, flag, limits));
+    }
+
+    if (volts?.from.phases) {
+      const resting = restingCheck(volts, volts.from.phases, limits);
+      findings.push(...resting.findings);
+      skipped.push(...resting.skipped);
+    }
+    return { findings, skipped };
   },
 };
 
-/** The robot log if it has the data, else the DS log. Never both. */
-function pickSource({ robot, ds }: Run): Data | null {
-  for (const [source, from] of [["robot", robot], ["ds", ds]] as const) {
-    const volts = from?.find(...VOLTAGE);
-    const brownout = from?.find(...BROWNOUT);
-    if (!from || (!volts && !brownout)) continue;
-    const read = numbers(volts ?? { t: [], v: [] });
+function readLogs({ robot, ds }: Run): Data[] {
+  return ([["robot", robot], ["ds", ds]] as const).flatMap(([source, from]) => {
+    if (from === null) return [];
+    const read = numbers(from.find(...VOLTAGE) ?? { t: [], v: [] });
     // A reading of 0 V means there was no reading: nothing could have logged it.
-    const real = { t: read.t.filter((_, i) => read.v[i] > 0), v: read.v.filter((v) => v > 0) };
-    return { source, from, volts: real, brownout: flags(brownout ?? { t: [], v: [] }) };
-  }
-  return null;
+    const volts = { t: read.t.filter((_, i) => read.v[i] > 0), v: read.v.filter((v) => v > 0) };
+    return [{ source, from, volts, brownout: flags(from.find(...BROWNOUT) ?? { t: [], v: [] }) }];
+  });
 }
 
-function dipFindings(data: Data, phases: Phase[], { battery }: Limits): Finding[] {
-  const low: Dip[] = spans(data.volts, (v) => v < battery.warnV, 0, phases).map((s) => ({ ...s, brownout: false }));
-  const flagged: Dip[] = spans(data.brownout, (v) => v === 1, 0, phases).map((s) => ({ ...s, brownout: true }));
-  const dips = withLowest(merge([...low, ...flagged]), data.volts);
+function dipFindings(key: string, data: Data, flag: Data | undefined, { battery }: Limits): Finding[] {
+  const low: Dip[] = spans(data.volts, (v) => v < battery.warnV, 0, data.from.phases ?? [])
+    .map((s) => ({ ...s, brownout: false }));
+  const flagged: Dip[] = spans(flag?.brownout ?? { t: [], v: [] }, (v) => v === 1, 0, flag?.from.phases ?? [])
+    .map((s) => ({ ...s, brownout: true }));
+  const dips = withLowest(merge([...low, ...flagged]), data.volts, data.from.log.end);
   if (dips.length === 0) return [];
 
-  const worst = dips.reduce((a, b) => ((b.lowest?.v ?? Infinity) < (a.lowest?.v ?? Infinity) ? b : a));
   const brownouts = dips.filter(({ brownout }) => brownout).length;
-  const serious = brownouts > 0 || dips.some(({ lowest }) => lowest !== undefined && lowest.v < battery.seriousV);
+  const severe = dips.filter(({ brownout, lowest }) => brownout || (lowest?.v ?? Infinity) < battery.seriousV);
+  // The title and time must show a dip that earned the severity.
+  const candidates = severe.length > 0 ? severe : dips;
+  const worst = candidates.reduce((a, b) => ((b.lowest?.v ?? Infinity) < (a.lowest?.v ?? Infinity) ? b : a));
 
   const volts = worst.lowest?.v;
   const sec = worst.end - worst.start;
   let title = "Brownout";
   if (volts !== undefined) {
-    const shown = format(volts, battery.warnV);
+    const shown = format(volts, battery.warnV, battery.seriousV);
     title = volts < battery.warnV ? `Battery dipped to ${shown} V` : `Brownout at ${shown} V`;
   }
   // A dip in the last record of a log has no known length.
@@ -87,9 +105,9 @@ function dipFindings(data: Data, phases: Phase[], { battery }: Limits): Finding[
 
   return [
     {
-      key: "battery.dip",
+      key,
       group: "power",
-      severity: serious ? "serious" : "warning",
+      severity: severe.length > 0 ? "serious" : "warning",
       source: data.source,
       title,
       detail,
@@ -116,11 +134,13 @@ function merge(dips: Dip[]): Dip[] {
 }
 
 /** Adds the lowest voltage during each dip, and when it was. */
-function withLowest(dips: Dip[], volts: Series<number>): (Dip & { lowest?: { t: number; v: number } })[] {
+function withLowest(dips: Dip[], volts: Series<number>, logEnd: number): (Dip & { lowest?: { t: number; v: number } })[] {
   const out: (Dip & { lowest?: { t: number; v: number } })[] = dips.map((dip) => ({ ...dip }));
   let i = 0;
   // Both are in order and the dips do not touch, so one walk does it.
   for (const { start, v } of held(volts, dips)) {
+    // A flag from the other log may go on after this one stopped, where its last voltage means nothing.
+    if (start > logEnd) break;
     while (start > out[i].end) i++;
     const found = out[i].lowest;
     if (found === undefined || v < found.v) out[i].lowest = { t: start, v };
@@ -139,26 +159,33 @@ function drawingMost(robot: Source, t: number) {
     .slice(0, NAMED);
 }
 
-function restingFindings(data: Data, phases: Phase[], { battery }: Limits): Finding[] {
+function restingCheck(data: Data, phases: Phase[], { battery }: Limits): CheckResult {
+  const skip = (why: string): CheckResult => ({
+    findings: [],
+    skipped: [{ group: "power", what: "Battery before first enable", why }],
+  });
   const enable = phases[0]?.start;
+  if (enable === undefined) return { findings: [], skipped: [] };
   // A log that starts all but enabled is a restart during a match, so nothing in it is at rest.
-  if (enable === undefined || enable - data.from.log.start < STARTUP) return [];
+  if (enable - data.from.log.start < battery.startupSec) {
+    return skip("The log starts with the robot already enabled, or nearly");
+  }
   const window = { start: Math.max(data.from.log.start, enable - battery.restingWindowSec), end: enable };
   const volts = median(held(data.volts, [window]));
-  if (volts === undefined || volts >= battery.restingV) return [];
-  return [
-    {
-      key: "battery.resting",
-      group: "power",
-      severity: "warning",
-      source: data.source,
-      title: `Battery was at ${format(volts, battery.restingV)} V before first enable`,
-      detail: [`A charged battery rests at ${battery.restingV} V or more`],
-      at: window,
-      count: 1,
-      evidence: [{ label: "Battery", unit: "V", series: data.volts, limit: battery.restingV }],
-    },
-  ];
+  if (volts === undefined) return skip("No voltage was recorded before the first enable");
+  if (volts >= battery.restingV) return { findings: [], skipped: [] };
+  const finding: Finding = {
+    key: "battery.resting",
+    group: "power",
+    severity: "warning",
+    source: data.source,
+    title: `Battery was at ${format(volts, battery.restingV)} V before first enable`,
+    detail: [`A charged battery rests at ${battery.restingV} V or more`],
+    at: window,
+    count: 1,
+    evidence: [{ label: "Battery", unit: "V", series: data.volts, limit: battery.restingV }],
+  };
+  return { findings: [finding], skipped: [] };
 }
 
 /** By time, not by record: a steady voltage is written once. */
@@ -172,7 +199,9 @@ function median(values: (Interval & { v: number })[]): number | undefined {
   return undefined;
 }
 
-/** One decimal, or two when one would make a value under the limit look like it is not. */
-function format(volts: number, limit: number): string {
-  return volts.toFixed(volts < limit && Number(volts.toFixed(1)) >= limit ? 2 : 1);
+/** One decimal, or two when one would make a value under a limit look like it is not. */
+function format(volts: number, ...limits: number[]): string {
+  const hides = limits.some((limit) => volts < limit && Number(volts.toFixed(1)) >= limit);
+  // Cut, not rounded, so that 6.999 does not become 7.00.
+  return hides ? (Math.floor(volts * 100 + 1e-6) / 100).toFixed(2) : volts.toFixed(1);
 }
