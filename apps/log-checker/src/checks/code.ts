@@ -2,7 +2,7 @@ import type { Limits } from "../limits.ts";
 import { type Series, valueAt } from "../model.ts";
 import type { Run, Source } from "../run/load.ts";
 import type { Interval } from "../run/phases.ts";
-import { HAS_TCP } from "./connection.ts";
+import { countedDrops, HAS_TCP } from "./connection.ts";
 import { format } from "./format.ts";
 import { flags, numbers, spans, without } from "./spans.ts";
 import type { Check, CheckResult, Finding, Skipped } from "./types.ts";
@@ -54,9 +54,16 @@ export const codeCheck: Check = {
     } else {
       // With no connection the Driver Station cannot know whether the code is ready.
       const tcp = flags(ds.find(HAS_TCP) ?? { t: [], v: [] });
-      const lost = spans(tcp, (v) => v === 0, 0, [{ start: ds.log.start, end: ds.log.end }]);
-      const periods = spans(flags(ready), (v) => v === 0, 0, ds.phases);
-      notReady = without(periods, lost);
+      const whole = [{ start: ds.log.start, end: ds.log.end }];
+      const down = (minSec: number) => spans(tcp, (v) => v === 0, minSec, whole);
+      // What goes with a lost connection is part of that problem. Its two ends rarely show at the same moment.
+      const drops = countedDrops(down(limits.connection.lostForSec), ds.phases, limits);
+      const after = limits.connection.lostAfterSec;
+      const periods = spans(flags(ready), (v) => v === 0, 0, ds.phases).filter(
+        (period) => !drops.some((drop) => period.start <= drop.end + after && period.end >= drop.start - after),
+      );
+      // Shorter drops still say nothing about the code while they last.
+      notReady = without(periods, down(0));
     }
 
     const crashes = crashGroups(crashMessages(ds), limits.linkSec);
@@ -134,6 +141,7 @@ export const loopsCheck: Check = {
 };
 
 interface Shown extends Interval {
+  /** It was in a list of errors. */
   error: boolean;
 }
 
@@ -161,7 +169,8 @@ export const alertsCheck: Check = {
     const findings = [...groupBy([...texts], ([text]) => text)].map(([key, members]): Finding => {
       // One text in several lists at once has appeared once.
       const appearances = members.flatMap(([, periods]) => merge(periods));
-      const errors = appearances.filter(({ error }) => error);
+      // Only the time as an error, not all of an appearance that was a warning for a while.
+      const errors = members.flatMap(([, periods]) => merge(periods.filter(({ error }) => error)));
       const worst = (errors.length > 0 ? errors : appearances).reduce((a, b) =>
         b.end - b.start > a.end - a.start ? b : a,
       );
@@ -207,7 +216,6 @@ function merge(periods: Shown[]): Shown[] {
     const last = out.at(-1);
     if (last !== undefined && period.start <= last.end) {
       last.end = Math.max(last.end, period.end);
-      last.error ||= period.error;
     } else out.push({ ...period });
   }
   return out;
@@ -216,13 +224,18 @@ function merge(periods: Shown[]): Shown[] {
 export const consoleCheck: Check = {
   id: "console",
   group: "code",
-  run({ robot, ds }: Run): CheckResult {
+  run({ robot, ds }: Run, { linkSec }: Limits): CheckResult {
+    const skipped: Skipped[] = [];
     let source: Finding["source"] = "ds";
     let messages: Message[];
     let crashes: Message[] = [];
     if (ds !== null && (ds.names(CONSOLE).length > 0 || ds.find(NI_EVENTS))) {
       messages = dsErrors(ds);
       crashes = crashMessages(ds);
+      if (ds.find(`${CONSOLE}ErrorInfo/Details`) && !ds.find(`${CONSOLE}ErrorInfo/IsError`)) {
+        const why = "The Driver Station log does not record which messages are errors";
+        skipped.push({ group: "code", what: "Console errors", why });
+      }
     } else if (robot?.find(ROBOT_CONSOLE)) {
       source = "robot";
       messages = robotErrors(robot);
@@ -234,10 +247,12 @@ export const consoleCheck: Check = {
     }
 
     // A crash is reported as one already.
-    const crashed = crashes.map(({ text }) => simple(text)).filter((text) => text !== "");
-    const others = messages.filter(({ text }) => {
+    const crashed = crashes.map(({ t, text }) => ({ t, text: simple(text) })).filter(({ text }) => text !== "");
+    const others = messages.filter(({ t, text }) => {
       const mine = simple(text);
-      return !crashed.some((crash) => mine.includes(crash) || crash.includes(mine));
+      return !crashed.some(
+        (crash) => Math.abs(crash.t - t) <= linkSec && (mine.includes(crash.text) || crash.text.includes(mine)),
+      );
     });
 
     const findings = [...groupBy(others, ({ text }) => text)].map(([key, members]): Finding => {
@@ -255,7 +270,7 @@ export const consoleCheck: Check = {
         evidence: [],
       };
     });
-    return { findings, skipped: [] };
+    return { findings, skipped };
   },
 };
 
@@ -309,9 +324,10 @@ function crashGroups(messages: Message[], apartSec: number): Message[][] {
   return out;
 }
 
-/** Numbers are ignored when deciding whether two messages are the same problem. */
+/** Numbers and Java object hashes are ignored when deciding whether two messages are the same problem. */
 function simple(text: string): string {
-  return text.replace(/\d+(\.\d+)?/g, "#");
+  // A "-" after a letter or digit joins two words; anywhere else it is a minus sign.
+  return text.replace(/@[0-9a-f]{1,8}\b/g, "@#").replace(/((?<![\w.])-)?\d+(\.\d+)?/g, "#");
 }
 
 function groupBy<T>(items: T[], text: (item: T) => string): Map<string, T[]> {

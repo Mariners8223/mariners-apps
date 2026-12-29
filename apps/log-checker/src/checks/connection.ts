@@ -50,7 +50,7 @@ export const connectionCheck: Check = {
     // The whole log, because losing the connection disables the robot.
     const whole = [{ start: ds.log.start, end: ds.log.end }];
     const lost = down === null ? [] : spans(down, isDown, connection.lostForSec, whole);
-    findings.push(...lostFindings(down, lost, phases));
+    findings.push(...lostFindings(down, countedDrops(lost, phases, limits)));
 
     const connected = without(phases, lost);
     if (delay) findings.push(...delayFindings(numbers(delay), connected, limits));
@@ -59,8 +59,17 @@ export const connectionCheck: Check = {
   },
 };
 
-function lostFindings(down: Series<number> | null, lost: Interval[], phases: Phase[]): Finding[] {
-  const drops = lost.filter((drop) => phases.some(({ start, end }) => drop.start >= start && drop.start <= end));
+/**
+ * The drops that start while enabled, or just after: the robot can show as disabled
+ * a moment before the connection shows as lost.
+ */
+export function countedDrops(lost: Interval[], phases: Phase[], { connection }: Limits): Interval[] {
+  return lost.filter((drop) =>
+    phases.some(({ start, end }) => drop.start >= start && drop.start <= end + connection.lostAfterSec),
+  );
+}
+
+function lostFindings(down: Series<number> | null, drops: Interval[]): Finding[] {
   if (down === null || drops.length === 0) return [];
   const worst = drops.reduce((a, b) => (b.end - b.start > a.end - a.start ? b : a));
   return [

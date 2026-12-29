@@ -84,6 +84,23 @@ describe("lost connection", () => {
     expect(findings).toHaveLength(1);
   });
 
+  /** NI: disabled at 3 s, every packet lost from `lostAt` on. */
+  const offAfterDisable = (lostAt: number) =>
+    niCheck((t) => ({
+      ...(t >= 3 && { mask: 0xff & ~(1 << 3) & ~(1 << 5) }),
+      loss: between(t, lostAt, lostAt + 2) ? 25 : 0,
+    }));
+
+  test("NI loss that reaches 100% just after the disable it caused is reported", async () => {
+    expect((await offAfterDisable(3.5)).findings).toMatchObject([
+      { key: "connection.lost", title: "Lost connection to the robot for 2.0 s" },
+    ]);
+  });
+
+  test("a robot switched off 5 s after disable is not a lost connection", async () => {
+    expect((await offAfterDisable(8)).findings).toEqual([]);
+  });
+
   test("NI loss of 100% for 0.4 s is nothing", async () => {
     expect((await niCheck((t) => ({ loss: between(t, 3, 3.4) ? 25 : 0 }))).findings).toEqual([]);
   });

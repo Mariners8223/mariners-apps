@@ -83,6 +83,59 @@ describe("robot code stopped", () => {
     expect(findings).toEqual([]);
   });
 
+  /** Enabled 10 to 60 s, the connection lost from 20 to 25 s, the code not ready for `notReady`. */
+  const aroundDrop = (...notReady: [number, number]) =>
+    check((w) => {
+      tcp(w, 0, true);
+      ready(w, 0, true);
+      tcp(w, 20, false);
+      tcp(w, 25, true);
+      ready(w, notReady[0], false);
+      ready(w, notReady[1], true);
+    });
+
+  test("code that is ready again just after the connection belongs to the lost connection", async () => {
+    expect((await aroundDrop(20, 25.3)).findings).toEqual([]);
+    expect((await aroundDrop(25.3, 25.6)).findings).toEqual([]);
+  });
+
+  test("code that stops being ready just before the connection is lost belongs to it", async () => {
+    expect((await aroundDrop(19.7, 25)).findings).toEqual([]);
+    expect((await aroundDrop(19.4, 19.7)).findings).toEqual([]);
+  });
+
+  test("code not ready with a healthy connection is still reported", async () => {
+    expect((await aroundDrop(30, 33)).findings).toMatchObject([
+      { title: "Robot code was not ready while enabled for 3.0 s", count: 1 },
+    ]);
+  });
+
+  test("a blip too short to be a lost connection does not hide code that is not ready", async () => {
+    const { findings } = await check((w) => {
+      tcp(w, 0, true);
+      ready(w, 0, true);
+      ready(w, 20, false);
+      tcp(w, 30, false);
+      tcp(w, 30.1, true);
+      ready(w, 40, true);
+    });
+    expect(findings).toMatchObject([{ key: "code.crash" }]);
+  });
+
+  test("two crashes far apart count as two", async () => {
+    const { findings } = await check((w) => {
+      crash(w, 20, "boom");
+      crash(w, 40, "boom");
+    });
+    expect(findings).toMatchObject([{ count: 2, at: { start: 20, end: 20 } }]);
+  });
+
+  test("a crash is reported without knowing when the robot was enabled", async () => {
+    const run = await dsRun((w) => crash(w, 30, "boom"));
+    run.ds!.phases = null;
+    expect(codeCheck.run(run, limits).findings).toMatchObject([{ title: "Robot code crashed" }]);
+  });
+
   test("not ready close to a crash is part of the crash", async () => {
     const { findings } = await check((w) => {
       ready(w, 0, true);
@@ -184,6 +237,16 @@ describe("alerts", () => {
     expect(findings).toMatchObject([{ severity: "serious", count: 2, at: { start: 40, end: 41 } }]);
   });
 
+  test("a text that moves from warnings to errors is timed as an error", async () => {
+    const { findings } = await check((w) => {
+      alerts(w, "Alerts/warnings", 15, ["Hot"]);
+      alerts(w, "Alerts/warnings", 30, []);
+      alerts(w, "Alerts/errors", 30, ["Hot"]);
+      alerts(w, "Alerts/errors", 31, []);
+    });
+    expect(findings).toMatchObject([{ severity: "serious", count: 1, at: { start: 30, end: 31 } }]);
+  });
+
   test("numbers are ignored when grouping, and both texts are listed", async () => {
     const { findings } = await check((w) => alerts(w, "Alerts/errors", 15, ["Motor 1 lost", "Motor 2 lost"]));
     expect(findings).toMatchObject([{ count: 2, detail: ["Motor 1 lost", "Motor 2 lost"] }]);
@@ -223,6 +286,38 @@ describe("console errors", () => {
       error(w, 30, "Unhandled exception: java.lang.NullPointerException");
     });
     expect(findings).toEqual([]);
+  });
+
+  test("an earlier error with the text of a later crash is still reported", async () => {
+    const { findings } = await check((w) => {
+      error(w, 15, "java.lang.NullPointerException");
+      crash(w, 30, "java.lang.NullPointerException");
+      error(w, 31, "java.lang.NullPointerException");
+    });
+    expect(findings).toMatchObject([{ count: 1, at: { start: 15, end: 15 } }]);
+  });
+
+  test("numbers, their signs and object hashes are ignored when grouping", async () => {
+    const { findings } = await check((w) => {
+      error(w, 15, "Motor 3 at -2.5 V, frc.robot.Arm@4e50df2e");
+      error(w, 16, "Motor 12 at 4 V, frc.robot.Arm@1b6d3586");
+    });
+    expect(findings).toMatchObject([
+      { count: 2, detail: ["Motor 3 at -2.5 V, frc.robot.Arm@4e50df2e", "Motor 12 at 4 V, frc.robot.Arm@1b6d3586"] },
+    ]);
+    expect(findings).toHaveLength(1);
+  });
+
+  test("messages that do not say whether they are errors are listed as skipped", async () => {
+    const { findings, skipped } = await check((w) => w.put("DS:/Dscomm/Console/ErrorInfo/Details", "string", 15, "bad"));
+    expect(findings).toEqual([]);
+    expect(skipped).toEqual([
+      {
+        group: "code",
+        what: "Console errors",
+        why: "The Driver Station log does not record which messages are errors",
+      },
+    ]);
   });
 
   test("NI events that are errors", async () => {
