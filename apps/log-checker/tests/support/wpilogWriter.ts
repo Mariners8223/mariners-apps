@@ -7,6 +7,11 @@ export class WpilogWriter {
   private parts: Uint8Array[] = [];
   private entries = new Map<string, { id: number; type: string }>();
   private nextId = 1;
+  private extraHeader: string;
+
+  constructor(extraHeader = "") {
+    this.extraHeader = extraHeader;
+  }
 
   /** A Uint8Array value is written as is, whatever the type says. */
   put(name: string, type: string, tSec: number, value: Value | Uint8Array): this {
@@ -22,9 +27,25 @@ export class WpilogWriter {
     return this;
   }
 
+  /** Finishes a name's entry but remembers its id, so a later put writes data for a finished entry. */
+  finish(name: string, tSec: number): this {
+    return this.control(1, name, tSec, new Uint8Array(0));
+  }
+
+  metadata(name: string, tSec: number, text: string): this {
+    return this.control(2, name, tSec, str(text));
+  }
+
   build(): Uint8Array {
-    const header = concat([encoder.encode("WPILOG"), u8(0), u8(1), u32(0)]);
+    const header = concat([encoder.encode("WPILOG"), u8(0), u8(1), str(this.extraHeader)]);
     return concat([header, ...this.parts]);
+  }
+
+  private control(kind: number, name: string, tSec: number, rest: Uint8Array): this {
+    const entry = this.entries.get(name);
+    if (entry === undefined) throw new Error(`${name} has not been written`);
+    this.record(0, Math.round(tSec * 1e6), concat([u8(kind), u32(entry.id), rest]));
+    return this;
   }
 
   private record(id: number, time: number, data: Uint8Array) {

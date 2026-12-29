@@ -120,3 +120,21 @@ test("sorts records that are out of time order", () => {
   const log = readWpilog(writer().put("a", "double", 2, 20).put("a", "double", 1, 10).build());
   expect(log.fields.get("a")).toEqual({ t: [1, 2], v: [10, 20] });
 });
+
+test("skips an extra header", () => {
+  const log = readWpilog(new WpilogWriter("made by a test").put("a", "double", 1, 2).build());
+  expect(log.fields.get("a")).toEqual({ t: [1], v: [2] });
+  expect(log.truncated).toBe(false);
+});
+
+test("data for a finished entry is ignored", () => {
+  const log = readWpilog(writer().put("a", "double", 1, 1).finish("a", 2).put("a", "double", 3, 3).build());
+  expect(log.fields.get("a")).toEqual({ t: [1], v: [1] });
+  expect(log.end).toBe(1);
+});
+
+test("a metadata record is skipped", () => {
+  const log = readWpilog(writer().put("a", "double", 1, 1).metadata("a", 2, '{"unit":"V"}').put("a", "double", 3, 3).build());
+  expect(log.fields.get("a")).toEqual({ t: [1, 3], v: [1, 3] });
+  expect([...log.fields.keys()]).toEqual(["a"]);
+});

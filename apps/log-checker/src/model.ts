@@ -34,3 +34,12 @@ export function valueAt<T extends Value>(s: Series<T>, t: number): T | undefined
   }
   return s.v[low - 1];
 }
+
+/** A structured value as paths below its field. */
+export type Flat = [path: string, value: Value][];
+
+/** Lists are kept whole and also item by item, the way AdvantageScope shows them. */
+export function addList(out: Flat, path: string, items: (number | boolean | string)[]) {
+  out.push([path, items as Value], [`${path}/length`, items.length]);
+  items.forEach((item, i) => out.push([`${path}/${i}`, item]));
+}

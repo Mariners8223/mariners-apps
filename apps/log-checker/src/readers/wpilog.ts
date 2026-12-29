@@ -1,4 +1,6 @@
-import { canonicalName, type FieldLog, type Series, type Value } from "../model.ts";
+import { canonicalName, type FieldLog, type Flat, type Series, type Value } from "../model.ts";
+import { ProtoSchemas } from "./proto.ts";
+import { StructSchemas } from "./struct.ts";
 
 interface Cursor {
   bytes: Uint8Array;
@@ -12,6 +14,22 @@ interface Entry {
   name: string;
   decode: Decode | undefined;
   series: Series | undefined;
+  /** Set for schema fields: takes in the schema. */
+  learn?: (data: Uint8Array) => void;
+  /** Set for struct and proto fields: needs schemas, so is run once the whole file is read. */
+  unpack?: (data: Uint8Array) => Flat;
+}
+
+interface Schemas {
+  proto: ProtoSchemas;
+  struct: StructSchemas;
+}
+
+interface Later {
+  entry: Entry;
+  time: number;
+  at: number;
+  size: number;
 }
 
 const text = new TextDecoder();
@@ -27,6 +45,14 @@ export function readWpilog(data: Uint8Array): FieldLog {
   const log: FieldLog = { fields: new Map(), start: Infinity, end: -Infinity, truncated: false, undecoded: new Set() };
   const entries = new Map<number, Entry>();
   const unsorted = new Set<Series>();
+  const schemas: Schemas = { proto: new ProtoSchemas(), struct: new StructSchemas() };
+  // Schemas may come after the values that use them.
+  const later: Later[] = [];
+  const append = (series: Series, time: number, value: Value) => {
+    if (series.t.length > 0 && time < series.t[series.t.length - 1]) unsorted.add(series);
+    series.t.push(time);
+    series.v.push(value);
+  };
 
   let at = 12 + view.getUint32(8, true);
   if (at > data.length) log.truncated = true;
@@ -51,21 +77,38 @@ export function readWpilog(data: Uint8Array): FieldLog {
     }
 
     if (id === 0) {
-      control(file, start, size, log, entries);
+      control(file, start, size, log, entries, schemas);
       continue;
     }
     const entry = entries.get(id);
     if (entry === undefined) continue;
     if (time < log.start) log.start = time;
     if (time > log.end) log.end = time;
+    if (entry.learn !== undefined) {
+      try {
+        entry.learn(data.subarray(start, at));
+      } catch {
+        // Fields that need this schema end up in undecoded.
+      }
+    } else if (entry.unpack !== undefined) {
+      later.push({ entry, time, at: start, size });
+    }
     if (entry.decode === undefined) continue;
     const value = entry.decode(file, start, size);
     if (value === undefined) continue;
 
-    const series = (entry.series ??= seriesFor(log, entry.name));
-    if (series.t.length > 0 && time < series.t[series.t.length - 1]) unsorted.add(series);
-    series.t.push(time);
-    series.v.push(value);
+    append((entry.series ??= seriesFor(log, entry.name)), time, value);
+  }
+
+  for (const { entry, time, at, size } of later) {
+    let flat: Flat;
+    try {
+      flat = entry.unpack!(data.subarray(at, at + size));
+    } catch {
+      log.undecoded.add(entry.name);
+      continue;
+    }
+    for (const [path, value] of flat) append(seriesFor(log, `${entry.name}/${path}`), time, value);
   }
 
   for (const series of unsorted) sortByTime(series);
@@ -74,7 +117,14 @@ export function readWpilog(data: Uint8Array): FieldLog {
 }
 
 /** Handles start and finish records. Metadata changes are of no use here. */
-function control(file: Cursor, at: number, size: number, log: FieldLog, entries: Map<number, Entry>) {
+function control(
+  file: Cursor,
+  at: number,
+  size: number,
+  log: FieldLog,
+  entries: Map<number, Entry>,
+  schemas: Schemas,
+) {
   const { bytes, view } = file;
   if (size < 5) return;
   const kind = bytes[at];
@@ -94,17 +144,33 @@ function control(file: Cursor, at: number, size: number, log: FieldLog, entries:
   const type = readString();
   if (rawName === undefined || type === undefined) return;
 
-  let name = canonicalName(rawName);
-  let decode = decoders.get(type);
-  if (decode === undefined) {
-    log.undecoded.add(name);
+  const entry: Entry = { name: canonicalName(rawName), decode: decoders.get(type), series: undefined };
+  if (entry.decode === undefined) setUpOther(entry, rawName, type, log, schemas);
+  entries.set(id, entry);
+}
+
+/** Sets up an entry whose type is not a plain value. */
+function setUpOther(entry: Entry, rawName: string, type: string, log: FieldLog, schemas: Schemas) {
+  if (type === "proto:FileDescriptorProto") {
+    entry.learn = (data) => schemas.proto.add(data);
+  } else if (type === "structschema") {
+    // Named like /.schema/struct:Pose2d
+    const name = rawName.slice(rawName.lastIndexOf("struct:") + "struct:".length);
+    entry.learn = (data) => schemas.struct.add(name, text.decode(data));
+  } else if (type.startsWith("proto:")) {
+    const message = type.slice("proto:".length);
+    entry.unpack = (data) => schemas.proto.decode(message, data);
+  } else if (type.startsWith("struct:") && !type.endsWith("[]")) {
+    const struct = type.slice("struct:".length);
+    entry.unpack = (data) => schemas.struct.decode(struct, data);
+  } else {
+    log.undecoded.add(entry.name);
     // The number of items is still useful when the items cannot be read.
-    if (type.startsWith("struct:") && type.endsWith("[]")) {
-      name += "#bytes";
-      decode = byteLength;
+    if (type.startsWith("struct:")) {
+      entry.name += "#bytes";
+      entry.decode = byteLength;
     }
   }
-  entries.set(id, { name, decode, series: undefined });
 }
 
 /** One name can be started more than once, so the series may already exist. */
