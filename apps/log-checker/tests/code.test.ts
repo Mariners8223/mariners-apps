@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { alertsCheck, codeCheck, consoleCheck, loopsCheck } from "../src/checks/code.ts";
+import { connectionCheck } from "../src/checks/connection.ts";
 import { limits } from "../src/limits.ts";
 import { loadRun } from "../src/run/load.ts";
 import { dsevents, dslog, event, record } from "./support/niWriter.ts";
@@ -102,6 +103,26 @@ describe("robot code stopped", () => {
   test("code that stops being ready just before the connection is lost belongs to it", async () => {
     expect((await aroundDrop(19.7, 25)).findings).toEqual([]);
     expect((await aroundDrop(19.4, 19.7)).findings).toEqual([]);
+  });
+
+  test("code not ready long before the connection drops is reported, up to 1 s before the drop", async () => {
+    const run = await dsRun((w) => {
+      tcp(w, 0, true);
+      ready(w, 0, true);
+      ready(w, 15, false);
+      tcp(w, 45, false);
+      tcp(w, 50, true);
+      ready(w, 50.3, true);
+    });
+    expect(codeCheck.run(run, limits).findings).toMatchObject([
+      {
+        key: "code.crash",
+        title: "Robot code was not ready while enabled for 29.0 s",
+        at: { start: 15, end: 44 },
+        count: 1,
+      },
+    ]);
+    expect(connectionCheck.run(run, limits).findings).toMatchObject([{ key: "connection.lost" }]);
   });
 
   test("code not ready with a healthy connection is still reported", async () => {

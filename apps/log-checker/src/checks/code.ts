@@ -56,14 +56,15 @@ export const codeCheck: Check = {
       const tcp = flags(ds.find(HAS_TCP) ?? { t: [], v: [] });
       const whole = [{ start: ds.log.start, end: ds.log.end }];
       const down = (minSec: number) => spans(tcp, (v) => v === 0, minSec, whole);
-      // What goes with a lost connection is part of that problem. Its two ends rarely show at the same moment.
-      const drops = countedDrops(down(limits.connection.lostForSec), ds.phases, limits);
+      // The two ends of a lost connection rarely show at the same moment here, so the time around it goes too.
       const after = limits.connection.lostAfterSec;
-      const periods = spans(flags(ready), (v) => v === 0, 0, ds.phases).filter(
-        (period) => !drops.some((drop) => period.start <= drop.end + after && period.end >= drop.start - after),
-      );
+      const around = countedDrops(down(limits.connection.lostForSec), ds.phases, limits).map(({ start, end }) => ({
+        start: start - after,
+        end: end + after,
+      }));
+      const periods = spans(flags(ready), (v) => v === 0, 0, ds.phases);
       // Shorter drops still say nothing about the code while they last.
-      notReady = without(periods, down(0));
+      notReady = without(without(periods, down(0)), around);
     }
 
     const crashes = crashGroups(crashMessages(ds), limits.linkSec);
