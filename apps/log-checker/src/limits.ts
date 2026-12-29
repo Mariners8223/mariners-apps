@@ -1,0 +1,11 @@
+/** Every limit the checks use. Starting values, to be tuned with real logs. */
+export const limits = {
+  can: { warnPct: 70, seriousPct: 90, forSec: 0.5 },
+  vision: { rejectWarn: 0.5, rejectSerious: 0.8, minResults: 20, dropSeriousSec: 2, expectedReasons: ["Spinning Too Fast"] },
+  battery: { warnV: 8, seriousV: 7, restingV: 12.3, restingWindowSec: 5 },
+  motors: { totalA: 180, totalForSec: 1, partnerRatio: 1.5, partnerMin: 3, hotWarnC: 70, hotSeriousC: 90, frozenSec: 2 },
+  connection: { delayMs: 50, loss: 0.1, forSec: 1, lostLoss: 0.99, lostForSec: 0.5 },
+  loops: { slowMs: 25, slowShare: 0.05 },
+  linkSec: 2,
+};
+export type Limits = typeof limits;

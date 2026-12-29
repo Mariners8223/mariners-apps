@@ -1,0 +1,158 @@
+import { describe, expect, test } from "vitest";
+import { batteryCheck } from "../src/checks/battery.ts";
+import { limits } from "../src/limits.ts";
+import { loadRun, type Run } from "../src/run/load.ts";
+import { dsLog, dsRun, robotLog, robotRun } from "./support/runs.ts";
+import type { WpilogWriter } from "./support/wpilogWriter.ts";
+
+const VOLTS = "/SystemStats/BatteryVoltage";
+const DS_VOLTS = "DS:/Dscomm/Status/Power/Battery";
+const check = (run: Run) => batteryCheck.run(run, limits);
+const findings = async (build: (w: WpilogWriter) => void) => check(await robotRun(build)).findings;
+
+/** 12.6 V, but `volts` from `from` for `sec` seconds. */
+function dip(volts: number, sec = 0.4, from = 20) {
+  return (w: WpilogWriter) => {
+    w.put(VOLTS, "double", 0, 12.6);
+    w.put(VOLTS, "double", from, volts);
+    w.put(VOLTS, "double", from + sec, 12.6);
+  };
+}
+
+describe("dips", () => {
+  test("dip to 6.6 V", async () => {
+    expect(await findings(dip(6.6))).toMatchObject([
+      {
+        key: "battery.dip",
+        group: "power",
+        source: "robot",
+        severity: "serious",
+        title: "Battery dipped to 6.6 V for 0.4 s",
+        count: 1,
+        at: { start: 20, end: 20.4 },
+      },
+    ]);
+  });
+
+  test("dip to 7.7 V warns", async () => {
+    expect(await findings(dip(7.7))).toMatchObject([{ severity: "warning" }]);
+  });
+
+  test("8.8 V is fine", async () => {
+    expect(await findings(dip(8.8))).toEqual([]);
+  });
+
+  test("a dip while disabled is ignored", async () => {
+    expect(await findings(dip(6, 1, 2))).toEqual([]);
+  });
+
+  test.each(["/SystemStats/Faults/Brownout", "/SystemStats/BrownedOut"])("%s is serious even at 7.5 V", async (flag) => {
+    const f = await findings((w) => {
+      dip(7.5)(w);
+      w.put(flag, "boolean", 0, false);
+      w.put(flag, "boolean", 20.1, true);
+      w.put(flag, "boolean", 20.2, false);
+    });
+    expect(f).toMatchObject([{ severity: "serious", count: 1, title: "Battery dipped to 7.5 V for 0.4 s" }]);
+  });
+
+  test("a brownout flag in the last record of the log still counts", async () => {
+    const run = await robotRun(
+      (w) => {
+        w.put("/SystemStats/BrownedOut", "boolean", 0, false);
+        w.put("/SystemStats/BrownedOut", "boolean", 20, true);
+      },
+      [{ start: 10, end: Infinity, mode: "teleop" }],
+    );
+    expect(check(run).findings).toMatchObject([{ severity: "serious", title: "Brownout" }]);
+  });
+
+  test("names the three motors drawing most", async () => {
+    const f = await findings((w) => {
+      dip(6.6)(w);
+      for (const [name, amps] of [["Arm/D", 5], ["Drive/B", 30], ["A", 40], ["Drive/C", 20]] as const) {
+        w.put(`/Motors/${name}/CurrentDraw`, "double", 0, 1);
+        w.put(`/Motors/${name}/CurrentDraw`, "double", 19.9, amps);
+      }
+    });
+    expect(f[0].detail).toContain("Drawing most: A 40 A, B 30 A, C 20 A");
+    expect(f[0].evidence.map(({ label }) => label)).toEqual(["Battery", "A", "B", "C"]);
+  });
+
+  test("many dips become one item with the worst one", async () => {
+    const f = await findings((w) => {
+      [7.5, 7.6, 6.2, 7.7, 7.8].forEach((volts, i) => dip(volts, 0.5, 20 + 5 * i)(w));
+    });
+    expect(f).toMatchObject([{ count: 5, severity: "serious", at: { start: 30, end: 30.5 } }]);
+  });
+
+  test("NaN and infinite values are skipped", async () => {
+    const f = await findings((w) => {
+      dip(7.5)(w);
+      w.put(VOLTS, "double", 30, NaN);
+      w.put(VOLTS, "double", 31, -Infinity);
+      w.put(VOLTS, "double", 32, 12.6);
+    });
+    expect(f).toMatchObject([{ count: 1, severity: "warning", title: "Battery dipped to 7.5 V for 0.4 s" }]);
+  });
+});
+
+describe("before the first enable", () => {
+  test("12.1 V before first enable warns", async () => {
+    expect(await findings((w) => w.put(VOLTS, "double", 0, 12.1))).toMatchObject([
+      { key: "battery.resting", severity: "warning", title: "Battery was at 12.1 V before first enable", at: { start: 5, end: 10 } },
+    ]);
+  });
+
+  test("a voltage just under the limit is not rounded up to it", async () => {
+    expect(await findings((w) => w.put(VOLTS, "double", 0, 12.27))).toMatchObject([
+      { title: "Battery was at 12.27 V before first enable" },
+    ]);
+  });
+
+  test("uses the time-weighted median of the last 5 s", async () => {
+    const f = await findings((w) => {
+      w.put(VOLTS, "double", 0, 12.0);
+      w.put(VOLTS, "double", 6, 12.5);
+      w.put(VOLTS, "double", 9.8, 11);
+      w.put(VOLTS, "double", 9.9, 11.1);
+    });
+    expect(f).toEqual([]);
+  });
+
+  test("is skipped when the log starts enabled, or all but", async () => {
+    for (const start of [0, 0.5]) {
+      const run = await robotRun((w) => w.put(VOLTS, "double", 0, 12.1), [{ start, end: 60, mode: "teleop" }]);
+      expect(check(run)).toEqual({ findings: [], skipped: [] });
+    }
+  });
+});
+
+describe("sources", () => {
+  test("a DS log alone is used, with its own enabled time", async () => {
+    const run = await dsRun((w) => {
+      w.put(DS_VOLTS, "double", 0, 12.6);
+      w.put(DS_VOLTS, "double", 20, 6.5);
+      w.put(DS_VOLTS, "double", 21, 12.6);
+    });
+    expect(check(run).findings).toMatchObject([{ source: "ds", severity: "serious" }]);
+  });
+
+  test("the robot log wins over the DS log", async () => {
+    const files = [
+      { name: "robot.wpilog", data: robotLog((w) => w.put(VOLTS, "double", 0, 12.6)) },
+      { name: "ds.wpilog", data: dsLog((w) => w.put(DS_VOLTS, "double", 0, 6)) },
+    ];
+    expect(check((await loadRun(files)).run).findings).toEqual([]);
+  });
+
+  test("no voltage is listed as skipped", async () => {
+    expect(check(await robotRun(() => {})).skipped).toMatchObject([{ group: "power", what: "Battery voltage" }]);
+  });
+
+  test("a log without enabled data gives nothing", async () => {
+    const run = await robotRun((w) => w.put(VOLTS, "double", 0, 6));
+    run.robot!.phases = null;
+    expect(check(run).findings).toEqual([]);
+  });
+});

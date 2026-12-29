@@ -1,0 +1,72 @@
+import type { Series, Value } from "../model.ts";
+import type { Interval } from "../run/phases.ts";
+
+/** Room for rounding errors when comparing durations. */
+const EPSILON = 1e-9;
+
+/** The finite numbers in a series. A file may mix types in one field, or hold NaN. */
+export function numbers(s: Series<Value>): Series<number> {
+  return pick(s, (v) => (typeof v === "number" && Number.isFinite(v) ? v : undefined));
+}
+
+/** A boolean series as 1 and 0. */
+export function flags(s: Series<Value>): Series<number> {
+  return pick(s, (v) => (typeof v === "boolean" ? Number(v) : undefined));
+}
+
+/**
+ * The values in force inside `within`, each for as long as it holds there: a log
+ * writes a value only when it changes. `within` must be in order.
+ */
+export function held(s: Series<number>, within: Interval[]): (Interval & { v: number })[] {
+  const { t, v } = numbers(s);
+  const out: (Interval & { v: number })[] = [];
+  let first = 0;
+  for (const { start, end } of within) {
+    // Skip what ended before this interval. Later intervals cannot need it either.
+    while (first + 1 < t.length && t[first + 1] <= start) first++;
+    for (let i = first; i < t.length && t[i] <= end; i++) {
+      const next = t[i + 1] ?? Infinity;
+      const from = Math.max(t[i], start);
+      const to = Math.min(next, end);
+      // A log that dies with the robot ends on the record that matters, which then holds for no time.
+      if (from < to || (from === to && t[i] === from && next > from)) out.push({ start: from, end: to, v: v[i] });
+    }
+  }
+  return out;
+}
+
+/** Periods inside `within` where test holds for at least minSec. Ignores NaN and infinite values. */
+export function spans(
+  s: Series<number>,
+  test: (v: number) => boolean,
+  minSec: number,
+  within: Interval[],
+): (Interval & { min: number; max: number })[] {
+  const out: (Interval & { min: number; max: number })[] = [];
+  let open: (typeof out)[number] | undefined;
+  for (const { start, end, v } of held(s, within)) {
+    if (!test(v)) {
+      open = undefined;
+    } else if (open !== undefined && start <= open.end) {
+      open.end = end;
+      open.min = Math.min(open.min, v);
+      open.max = Math.max(open.max, v);
+    } else {
+      open = { start, end, min: v, max: v };
+      out.push(open);
+    }
+  }
+  return out.filter(({ start, end }) => end - start >= minSec - EPSILON);
+}
+
+function pick(s: Series<Value>, as: (v: Value) => number | undefined): Series<number> {
+  const out: Series<number> = { t: [], v: [] };
+  s.v.forEach((raw, i) => {
+    const value = as(raw);
+    if (value === undefined) return;
+    out.t.push(s.t[i]);
+    out.v.push(value);
+  });
+  return out;
+}
