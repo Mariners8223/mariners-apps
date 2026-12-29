@@ -231,6 +231,41 @@ describe("times and modes", () => {
     expect(run.aligned).toBe(true);
     expect(run.ds!.phases).toEqual(close(shifted(match, -80)));
   });
+
+  const load = async (robot: Uint8Array, ds: Uint8Array) =>
+    (await loadRun([file("r.wpilog", robot), file("d.wpilog", ds)])).run;
+
+  test("one shared disable is not enough when the logs disagree about the rest", async () => {
+    const run = await load(robotLog(() => {}, p([0.5, 60, "teleop"])), dsLog(() => {}, p([110, 120, "teleop"])));
+    expect(run.aligned).toBe(false);
+  });
+
+  test("a shared auto is not enough when the teleops differ", async () => {
+    const robot = robotLog(() => {}, p([10, 25, "auto"], [28, 100, "teleop"]));
+    const ds = dsLog(() => {}, p([10, 25, "auto"], [40, 200, "teleop"]));
+    expect((await load(robot, ds)).aligned).toBe(false);
+  });
+
+  test("a brief disable that only the robot log shows", async () => {
+    const robot = robotLog(() => {}, p([10, 25, "auto"], [28, 80, "teleop"], [81, 163, "teleop"]));
+    const run = await load(robot, dsLog(() => {}, shifted(match, 50)));
+    expect(run.aligned).toBe(true);
+    expect(run.ds!.phases).toEqual(close(match));
+  });
+
+  test("robot code restarted mid-match and a brief disable later", async () => {
+    // Only one of the three moments in the robot log is in the DS log too: too little to be sure.
+    const robot = p([0.4, 40, "teleop"], [41, 83, "teleop"]);
+    expect((await load(robotLog(() => {}, robot), dsLog(() => {}, match))).aligned).toBe(false);
+
+    // Another enable after the match settles it.
+    const run = await load(
+      robotLog(() => {}, [...robot, ...p([120, 150, "test"])]),
+      dsLog(() => {}, [...match, ...p([200, 230, "test"])]),
+    );
+    expect(run.aligned).toBe(true);
+    expect(run.ds!.phases![1]).toEqual(close(p([-52, 83, "teleop"]))[0]);
+  });
 });
 
 describe("alignOffset", () => {
@@ -247,7 +282,7 @@ describe("alignOffset", () => {
 
   test("aligns when the robot log covers only part of the match", () => {
     const robot: Phase[] = [{ start: none.start, end: 63, mode: "teleop" }];
-    expect(alignOffset(robot, match)).toBeCloseTo(-100, 5);
+    expect(alignOffset(robot, match, { robot: { start: 0, end: 63 }, ds: { start: 0, end: 170 } })).toBeCloseTo(-100, 5);
   });
 
   test("a mode change without a disable matches one with a short gap", () => {
@@ -266,21 +301,44 @@ describe("alignOffset", () => {
     expect(alignOffset(p([5, 15, "teleop"]), three)).toBeNull();
   });
 
+  test("unrelated practice sessions", () => {
+    const robot = p([12, 47, "teleop"], [80, 171, "teleop"]);
+    const ds = p([20, 41, "teleop"], [74, 139, "teleop"], [190, 302, "teleop"], [340, 385, "teleop"]);
+    expect(alignOffset(robot, ds)).toBeNull();
+    // Even when one phase is the same length in both.
+    expect(alignOffset(robot, p([20, 55, "teleop"], [74, 139, "teleop"], [190, 302, "teleop"]))).toBeNull();
+  });
+
+  test("time outside either log is not a contradiction", () => {
+    const spans = { robot: { start: 0, end: 170 }, ds: { start: 100, end: 400 } };
+    const ds = p([110, 125, "auto"], [128, 263, "teleop"], [300, 390, "teleop"]);
+    expect(alignOffset(match, ds, spans)).toBeCloseTo(-100, 5);
+    // The same logs, but now the robot log covers the last phase without showing it.
+    expect(alignOffset(match, ds, { ...spans, robot: { start: 0, end: 400 } })).toBeNull();
+  });
+
+  test("the logs must share enabled time in the same mode", () => {
+    // Offset -70 matches the only end, but the logs do not overlap there.
+    const spans = { robot: { start: 10, end: 60 }, ds: { start: 70, end: 80 } };
+    expect(alignOffset(p([-Infinity, 10, "teleop"]), p([-Infinity, 80, "teleop"]), spans)).toBeNull();
+  });
+
   test("needs a matching end, the same mode and half of the shorter list", () => {
     expect(alignOffset(p([10, 40, "teleop"]), p([10, Infinity, "teleop"]))).toBeNull();
     expect(alignOffset(p([10, 40, "teleop"]), p([10, 40, "auto"]))).toBeNull();
-    expect(alignOffset(p([10, 40, "teleop"], [50, 57, "auto"]), p([10, 40, "teleop"], [70, 99, "auto"]))).toBe(0);
-    const robot = p([10, 40, "teleop"], [50, 57, "auto"], [80, 83, "test"]);
-    const ds = p([1, 40, "teleop"], [70, 99, "auto"], [200, 250, "test"]);
-    expect(alignOffset(robot, ds)).toBeNull();
+    expect(alignOffset(p([10, 40, "teleop"], [50, 57, "auto"]), p([10, 40, "teleop"], [70, 99, "auto"]))).toBeNull();
+    // Agrees all along, but only one of three moments is in both.
+    const restarted = p([-Infinity, 40, "teleop"], [41, 83, "teleop"]);
+    const spans = { robot: { start: 0, end: 83 }, ds: { start: 0, end: 170 } };
+    expect(alignOffset(restarted, match, spans)).toBeNull();
     expect(alignOffset([], match)).toBeNull();
   });
 
   test("one moment cannot be matched twice", () => {
-    // Both short robot phases would fit the single DS one.
-    const robot = p([10, 10.1, "teleop"], [10.2, 10.3, "teleop"], [50, 90, "teleop"]);
-    const ds = p([10.1, 10.2, "teleop"], [150, 170, "teleop"], [300, 333, "teleop"], [500, 555, "teleop"]);
-    expect(alignOffset(robot, ds)).toBeNull();
+    // The robot log flickers three times where the DS log has one short disable.
+    const robot = p([-Infinity, 50, "teleop"], [50.1, 50.2, "teleop"], [50.3, 50.4, "teleop"], [50.5, Infinity, "teleop"]);
+    const ds = p([-Infinity, 50, "teleop"], [50.1, 150, "teleop"], [200, 215, "auto"], [300, 315, "auto"]);
+    expect(alignOffset(robot, ds, { robot: { start: 0, end: 100 }, ds: { start: 0, end: 320 } })).toBeNull();
   });
 });
 

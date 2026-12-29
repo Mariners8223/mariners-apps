@@ -91,7 +91,7 @@ export async function loadRun(files: InputFile[]): Promise<{ run: Run; files: Fi
 
   let aligned = true;
   if (robot !== undefined && dsLog !== undefined) {
-    const offset = alignOffset(phasesToCompare(robot.log), phasesToCompare(dsLog));
+    const offset = alignOffset(phasesToCompare(robot.log), phasesToCompare(dsLog), { robot: robot.log, ds: dsLog });
     aligned = offset !== null;
     if (offset !== null) shift(dsLog, offset);
     const dsStatus = (ds ?? events)!.status;
