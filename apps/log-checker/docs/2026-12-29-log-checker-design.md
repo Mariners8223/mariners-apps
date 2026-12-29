@@ -86,7 +86,7 @@ Unless stated, checks count only time when the robot was enabled. Limits are sta
 | Total motor current | above 180 A for 1 s | none | sum of `Motors/*/CurrentDraw` |
 | One motor working harder than its partners | average power over 1.5 times the median of its group | none | `Motors/*/PowerDraw` |
 | Motor hot | above 70 C | above 90 C | `Motors/*/Temperature` |
-| Motor values frozen | no value changes for 2 s while other motors change | none | all measured `Motors/<name>/*` fields |
+| Motor values frozen | no value changes for 2 s while the motor was running and other motors change | none | all measured `Motors/<name>/*` fields |
 | Motor fault text | any new fault | none | `Motors/*/CurrentFaults` (Spark only) |
 | Connection | delay above 50 ms or packet loss above 10%, for 1 s | connection lost | Driver Station log |
 | Robot code stopped | none | crash or code not ready | DS `ProgramCrashInfo`, `HasUserCodeReady`, old DS events |
@@ -101,7 +101,7 @@ Details that matter:
 - **Counting.** AdvantageKit writes a value only when it changes. (planning) Vision results are counted from the accepted and rejected pose lists, which change with every frame. The reason text is not written again when it stays the same, so it must not be counted on its own.
 - **Battery dips** list the three motors drawing the most current at that moment. The TalonFX current values update 10 times a second, so very short spikes can be missed; the page says this.
 - **Motor groups** are motors whose names match once front/back, left/right and numbers are removed, for example the four "Drive Motor"s. A group needs at least three motors.
-- **Frozen values** are worded as "may have disconnected".
+- **Frozen values** are worded as "may have disconnected". (Added while building) They count only if the last values show the motor working (1 V, 10% duty or 1 A) or its supply voltage reads 0. On the team's older logs, stopped motors that simply held still gave five false alarms. A motor that disconnects while stopped is therefore not detected, and the page says so.
 - **One problem, one item.** A camera drop that also raises its own "Disconnected" alert appears once.
 - **Packet loss on 2027 logs** (planning): the new Driver Station logs a lost packet number, but we could not confirm what it counts. Until a real log settles it, the page lists it under "Could not check". Delay and lost connection are still checked.
 - **Repeats** of the same problem become one item with a count and the worst case.
