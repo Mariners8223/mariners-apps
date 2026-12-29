@@ -93,7 +93,8 @@ function readCurrents(data: Uint8Array, board: number, at: number): number[] {
     }
     for (let i = 0; i < 4; i++) out.push(data[packed + 27 + i] / 16);
   } else if (board === CTRE) {
-    // 16 channels, six to each 64-bit word. Only 8 of each channel's 10 bits are read.
+    // 16 channels, six to each 64-bit word. AdvantageScope reads 8 of the 10 bits, so values
+    // above 31.9 A may be wrong. Confirm with a real PDP log before using them in a check.
     for (let i = 0; i < 16; i++) {
       out.push(readBits(data, packed, Math.floor(i / 6) * 64 + (i % 6) * 10, 8) / 8);
     }
