@@ -10,3 +10,16 @@ export function motorNames(robot: Source): string[] {
 export function shortName(name: string): string {
   return name.slice(name.lastIndexOf("/") + 1);
 }
+
+/** The name without front/back, left/right and numbers: motors that should work about equally hard. */
+export function partnerGroup(name: string): string {
+  return name
+    .split("/")
+    .map((part) =>
+      // Words, so that the "back" in "Feedback" stays.
+      (part.match(/[A-Z]+(?![a-z])|[A-Z]?[a-z]+/g) ?? [])
+        .filter((word) => !/^(front|back|rear|left|right)$/i.test(word))
+        .join(" "),
+    )
+    .join("/");
+}

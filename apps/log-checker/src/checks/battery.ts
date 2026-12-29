@@ -2,6 +2,7 @@ import type { Limits } from "../limits.ts";
 import { type Series, valueAt } from "../model.ts";
 import type { Run, Source } from "../run/load.ts";
 import type { Interval, Phase } from "../run/phases.ts";
+import { format } from "./format.ts";
 import { motorNames, shortName } from "./motorNames.ts";
 import { flags, held, numbers, spans } from "./spans.ts";
 import type { Check, CheckResult, Evidence, Finding, Skipped } from "./types.ts";
@@ -91,7 +92,7 @@ function dipFindings(key: string, data: Data, flag: Data | undefined, { battery 
   const sec = worst.end - worst.start;
   let title = "Brownout";
   if (volts !== undefined) {
-    const shown = format(volts, battery.warnV, battery.seriousV);
+    const shown = format(volts, 1, battery.warnV, battery.seriousV);
     title = volts < battery.warnV ? `Battery dipped to ${shown} V` : `Brownout at ${shown} V`;
   }
   // A dip in the last record of a log has no known length.
@@ -183,7 +184,7 @@ function restingCheck(data: Data, phases: Phase[], { battery }: Limits): CheckRe
     group: "power",
     severity: "warning",
     source: data.source,
-    title: `Battery was at ${format(volts, battery.restingV)} V before first enable`,
+    title: `Battery was at ${format(volts, 1, battery.restingV)} V before first enable`,
     detail: [`A charged battery rests at ${battery.restingV} V or more`],
     at: window,
     count: 1,
@@ -201,11 +202,4 @@ function median(values: (Interval & { v: number })[]): number | undefined {
     if (seen > 0 && seen >= half) return v;
   }
   return undefined;
-}
-
-/** One decimal, or two when one would make a value under a limit look like it is not. */
-function format(volts: number, ...limits: number[]): string {
-  const hides = limits.some((limit) => volts < limit && Number(volts.toFixed(1)) >= limit);
-  // Cut, not rounded, so that 6.999 does not become 7.00.
-  return hides ? (Math.floor(volts * 100 + 1e-6) / 100).toFixed(2) : volts.toFixed(1);
 }
