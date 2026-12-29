@@ -1,6 +1,6 @@
 # Log checker: design
 
-Status: waiting for team approval.
+Status: approved by the team on 2026-12-29. Two details were corrected while planning, marked "(planning)" below.
 
 ## What it is and why
 
@@ -98,11 +98,12 @@ Unless stated, checks count only time when the robot was enabled. Limits are sta
 Details that matter:
 
 - **Rejected vision results.** "Spinning Too Fast" is shown but left out of the percentage, because the robot code rejects those on purpose. Needs at least 20 results before it judges. Older logs have no reasons, so only the percentage is shown.
-- **Counting.** AdvantageKit writes a value only when it changes. Vision results must be counted from the frames' own timestamps where available, not from the number of times the reason text was written.
+- **Counting.** AdvantageKit writes a value only when it changes. (planning) Vision results are counted from the accepted and rejected pose lists, which change with every frame. The reason text is not written again when it stays the same, so it must not be counted on its own.
 - **Battery dips** list the three motors drawing the most current at that moment. The TalonFX current values update 10 times a second, so very short spikes can be missed; the page says this.
 - **Motor groups** are motors whose names match once front/back, left/right and numbers are removed, for example the four "Drive Motor"s. A group needs at least three motors.
 - **Frozen values** are worded as "may have disconnected".
 - **One problem, one item.** A camera drop that also raises its own "Disconnected" alert appears once.
+- **Packet loss on 2027 logs** (planning): the new Driver Station logs a lost packet number, but we could not confirm what it counts. Until a real log settles it, the page lists it under "Could not check". Delay and lost connection are still checked.
 - **Repeats** of the same problem become one item with a count and the worst case.
 
 ## How it is built (our calls)
