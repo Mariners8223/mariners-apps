@@ -104,6 +104,8 @@ Details that matter:
 - **Frozen values** are worded as "may have disconnected". (Added while building) They count only if the last values show the motor working (1 V, 10% duty or 1 A) or its supply voltage reads 0. On the team's older logs, stopped motors that simply held still gave five false alarms. A motor that disconnects while stopped is therefore not detected, and the page says so.
 - **One problem, one item.** A camera drop that also raises its own "Disconnected" alert appears once.
 - **Packet loss on 2027 logs** (planning): the new Driver Station logs a lost packet number, but we could not confirm what it counts. Until a real log settles it, the page lists it under "Could not check". Delay and lost connection are still checked.
+- **Losing the connection** (added while building) disables the robot, so a drop that starts up to 1 s after the robot is disabled still counts, and it is timed in full. Robot code that looks stopped within 1 s of a lost connection belongs to that drop; anything beyond that is its own item.
+- **Crashes, alerts and console errors** (added while building) count over the whole log, because a crash ends the enabled time.
 - **Repeats** of the same problem become one item with a count and the worst case.
 
 ## How it is built (our calls)
