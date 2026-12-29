@@ -41,6 +41,10 @@ export const batteryCheck: Check = {
       skipped.push({ group: "power", what: "Battery voltage", why: "Neither log records a usable voltage" });
     }
 
+    if (flag === undefined) {
+      skipped.push({ group: "power", what: "Brownouts", why: "Neither log records a usable brownout flag" });
+    }
+
     const main = volts ?? flag;
     if (main === undefined) return { findings, skipped };
     // Times from two logs can only be put together when their clocks surely match.

@@ -122,15 +122,17 @@ describe("before the first enable", () => {
 
   test.each([0, 0.5])("is listed as skipped when the first enable is at %s s", async (start) => {
     const run = await robotRun((w) => w.put(VOLTS, "double", 0, 12.1), [{ start, end: 60, mode: "teleop" }]);
-    expect(check(run)).toMatchObject({ findings: [], skipped: [{ group: "power", what: "Battery before first enable" }] });
+    const result = check(run);
+    expect(result.findings).toEqual([]);
+    expect(result.skipped).toContainEqual(expect.objectContaining({ group: "power", what: "Battery before first enable" }));
   });
 
   test("is listed as skipped without voltage before the first enable", async () => {
     const result = check(await robotRun((w) => w.put(VOLTS, "double", 20, 12.1)));
     expect(result.findings).toEqual([]);
-    expect(result.skipped).toMatchObject([
-      { what: "Battery before first enable", why: "No voltage was recorded before the first enable" },
-    ]);
+    expect(result.skipped).toContainEqual(
+      expect.objectContaining({ what: "Battery before first enable", why: "No voltage was recorded before the first enable" }),
+    );
   });
 });
 
@@ -222,8 +224,23 @@ describe("sources", () => {
     expect(result.skipped).toMatchObject([{ group: "power", what: "Battery voltage" }]);
   });
 
+  test("a log with voltage and no brownout flag lists brownouts as skipped and still reports dips", async () => {
+    const result = check(await robotRun(dip(7.5)));
+    expect(result.findings).toMatchObject([{ key: "battery.dip" }]);
+    expect(result.skipped).toEqual([{ group: "power", what: "Brownouts", why: "Neither log records a usable brownout flag" }]);
+  });
+
+  test("a log with voltage and a brownout flag skips neither", async () => {
+    const run = await robotRun((w) => {
+      dip(7.5)(w);
+      brownout(w);
+    });
+    expect(check(run).skipped).toEqual([]);
+  });
+
   test("no voltage is listed as skipped", async () => {
-    expect(check(await robotRun(() => {})).skipped).toMatchObject([{ group: "power", what: "Battery voltage" }]);
+    const { skipped } = check(await robotRun(() => {}));
+    expect(skipped.map(({ what }) => what)).toEqual(["Battery voltage", "Brownouts"]);
   });
 
   test("a log without enabled data gives nothing", async () => {
