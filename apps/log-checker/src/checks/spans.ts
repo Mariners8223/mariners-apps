@@ -60,6 +60,23 @@ export function spans(
   return out.filter(({ start, end }) => end - start >= minSec - EPSILON);
 }
 
+/** `periods` without the `holes`. What is cut down to nothing is dropped. Both must be in order. */
+export function without(periods: Interval[], holes: Interval[]): Interval[] {
+  return periods.flatMap((period) => {
+    const inside = holes.filter(({ start, end }) => start <= period.end && end >= period.start);
+    // Untouched ones stay as they are: a period can be a single moment.
+    if (inside.length === 0) return [period];
+    const out: Interval[] = [];
+    let from = period.start;
+    for (const { start, end } of inside) {
+      if (start > from) out.push({ start: from, end: start });
+      from = Math.max(from, end);
+    }
+    if (period.end > from) out.push({ start: from, end: period.end });
+    return out;
+  });
+}
+
 function pick(s: Series<Value>, as: (v: Value) => number | undefined): Series<number> {
   const out: Series<number> = { t: [], v: [] };
   s.v.forEach((raw, i) => {
