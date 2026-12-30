@@ -31,7 +31,7 @@ export function oddRobotLog(): Uint8Array {
         const amps = !enabled ? 0 : dip ? 58 - i * 6 : 22 + wobble(t, i) * 9;
         w.put(`/Motors/Drivetrain/${corner} Drive Motor/CurrentDraw`, "double", t, amps);
         w.put(`/Motors/Drivetrain/${corner} Drive Motor/PowerDraw`, "double", t, amps * (i === 3 ? 19 : 11));
-        w.put(`/Motors/Drivetrain/${corner} Drive Motor/Temperature`, "double", t, 30 + t / (i === 1 ? 3.6 : 9));
+        w.put(`/Motors/Drivetrain/${corner} Drive Motor/Temperature`, "double", t, 30 + t / (i === 1 ? 2.9 : 9));
       });
       w.put("/SystemStats/Network/CAN0/Utilization", "double", t, between(t, 90, 96) ? 78 + wobble(t, 4) * 5 : 48 + wobble(t, 5) * 8);
       const rejected = enabled && Math.round(t * 50) % 3 !== 0;

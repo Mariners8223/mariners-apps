@@ -1,11 +1,11 @@
 import type { Limits } from "../limits.ts";
 import { type Series, valueAt } from "../model.ts";
 import type { Run, Source } from "../run/load.ts";
-import type { Interval } from "../run/phases.ts";
+import { type Interval, phaseLabel } from "../run/phases.ts";
 import { countedDrops, HAS_TCP } from "./connection.ts";
 import { format } from "./format.ts";
 import { notRecorded } from "./reasons.ts";
-import { flags, numbers, spans, without } from "./spans.ts";
+import { flags, numbers, partFinder, shares, spans, stretches, without } from "./spans.ts";
 import type { Check, CheckResult, Finding, Skipped } from "./types.ts";
 
 const CONSOLE = "DS:/Dscomm/Console/";
@@ -120,11 +120,20 @@ export const loopsCheck: Check = {
 
     const series = numbers(found);
     // The time changes practically every loop, so each record is one loop.
-    const enabled = series.t.flatMap((t, i) =>
-      phases.some(({ start, end }) => t >= start && t <= end) ? [{ t, ms: series.v[i] }] : [],
-    );
-    const slow = enabled.filter(({ ms }) => ms > loops.slowMs);
-    const share = slow.length / enabled.length;
+    const parts = stretches(phases).map((part) => ({ ...part, total: 0, hit: 0 }));
+    const partAt = partFinder(parts);
+    const slow: { t: number; ms: number }[] = [];
+    let enabled = 0;
+    series.t.forEach((t, i) => {
+      const part = partAt(t);
+      if (part === undefined) return;
+      enabled++;
+      part.total++;
+      if (series.v[i] <= loops.slowMs) return;
+      part.hit++;
+      slow.push({ t, ms: series.v[i] });
+    });
+    const share = slow.length / enabled;
     if (slow.length === 0 || share <= loops.slowShare) return { findings: [], skipped: [] };
     const worst = slow.reduce((a, b) => (b.ms > a.ms ? b : a));
     const finding: Finding = {
@@ -133,10 +142,11 @@ export const loopsCheck: Check = {
       severity: "warning",
       source: "robot",
       title: `${format(share * 100, 0, loops.slowShare * 100)}% of loops took longer than ${loops.slowMs} ms`,
-      detail: [`The slowest took ${format(worst.ms, 0, loops.slowMs)} ms`],
-      at: { start: worst.t, end: worst.t },
+      detail: [`The slowest took ${format(worst.ms, 0, loops.slowMs)} ms, at ${phaseLabel(phases, worst.t)}`],
+      at: null,
       count: slow.length,
-      evidence: [{ label: "Loop time", unit: "ms", series, limit: loops.slowMs }],
+      countText: `${slow.length} of ${enabled} loops were too slow`,
+      evidence: [{ label: `Loops over ${loops.slowMs} ms`, ...shares(parts), limit: loops.slowShare * 100 }],
     };
     return { findings: [finding], skipped: [] };
   },

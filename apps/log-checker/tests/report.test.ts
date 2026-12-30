@@ -309,42 +309,52 @@ describe("evidence", () => {
   });
 
   test("thinning keeps the value at the window start, the last point and the dip", () => {
-    // 1000 changes from 100 s to 110 s, after one value written long before.
-    const t = [3, ...Array.from({ length: 1000 }, (_, i) => 100 + i / 100)];
+    // 5000 changes from 100 s to 110 s, after one value written long before.
+    const t = [3, ...Array.from({ length: 5000 }, (_, i) => 100 + i / 500)];
     // The first and last values are not extremes, so only their place keeps them.
-    const v = t.map((_, i) => (i === 0 || i === 1000 ? 11.35 : i === 503 ? 6 : 11 + (i % 7) / 10));
+    const v = t.map((_, i) => (i === 0 || i === 5000 ? 11.35 : i === 2503 ? 6 : 11 + (i % 7) / 10));
     const { items } = report([
       finding({ key: "a", at: at(102, 108), evidence: [{ label: "x", unit: "V", series: { t, v } }] }),
     ]);
     const out = items[0].evidence[0].series;
-    expect(out.t.length).toBeLessThanOrEqual(400);
+    expect(out.t.length).toBeLessThanOrEqual(2000);
     expect([out.t[0], out.v[0]]).toEqual([97, 11.35]);
     expect([out.t.at(-1), out.v.at(-1)]).toEqual([t.at(-1), v.at(-1)]);
-    expect(out.v[out.t.indexOf(t[503])]).toBe(6);
+    expect(out.v[out.t.indexOf(t[2503])]).toBe(6);
     expect(items[0].evidence[0].thinned).toBe(true);
     expect(out.t).toEqual([...new Set(out.t)].sort((a, b) => a - b));
   });
 
   test("thinning keeps what each slice ends on, which holds until the next change", () => {
-    const t = Array.from({ length: 1000 }, (_, i) => i);
+    const t = Array.from({ length: 5000 }, (_, i) => i);
     // Every ten points: lowest and highest in the middle, another value at the end.
     const v = t.map((i) => (i % 10 === 3 ? 0 : i % 10 === 4 ? 9 : i % 10 === 9 ? 7 : 5));
     const { items } = report([finding({ key: "a", at: null, evidence: [{ label: "x", unit: "", series: { t, v } }] })]);
     const out = items[0].evidence[0].series;
     expect(out.t.slice(0, 4)).toEqual([0, 3, 4, 9]);
     expect(out.v.slice(0, 4)).toEqual([5, 0, 9, 7]);
-    expect(out.t).toHaveLength(400);
+    expect(out.t).toHaveLength(2000);
   });
 
-  test("at most 400 points, keeping dips and peaks", () => {
-    const t = Array.from({ length: 5000 }, (_, i) => i / 100);
+  test("a normal window at 50 values a second keeps every value", () => {
+    const t = Array.from({ length: 60 * 50 }, (_, i) => i / 50);
+    const v = t.map((_, i) => 12 + (i % 7) / 10);
+    // 5 s before, 10 s of it, and 5 s after.
+    const made = finding({ key: "a", at: at(20, 30), evidence: [{ label: "x", unit: "V", series: { t, v } }] });
+    const [evidence] = report([made]).items[0].evidence;
+    expect(evidence.series).toEqual({ t: t.slice(750, 1751), v: v.slice(750, 1751) });
+    expect(evidence.thinned).toBeUndefined();
+  });
+
+  test("at most 2000 points, keeping dips and peaks", () => {
+    const t = Array.from({ length: 25_000 }, (_, i) => i / 100);
     const v = t.map((_, i) => (i === 1234 ? -7 : i === 4321 ? 99 : i % 3));
     const { items } = report([
       finding({ key: "a", at: null, evidence: [{ label: "x", unit: "", series: { t, v } }] }),
     ]);
     const out = items[0].evidence[0].series;
-    expect(out.t.length).toBeLessThanOrEqual(400);
-    expect(out.t.length).toBeGreaterThan(200);
+    expect(out.t.length).toBeLessThanOrEqual(2000);
+    expect(out.t.length).toBeGreaterThan(1000);
     expect(out.t).toEqual([...out.t].sort((a, b) => a - b));
     expect(out.v).toContain(-7);
     expect(out.v).toContain(99);

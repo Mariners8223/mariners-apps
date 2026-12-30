@@ -215,8 +215,12 @@ describe("a robot log and a Driver Station log", () => {
     await hot.locator("tbody tr").first().waitFor();
     expect(await hot.locator("figcaption").innerText()).toContain("some were left out");
     expect(await hot.locator(".numbers").innerText()).toContain("some were left out");
-    await item("results rejected").locator("summary").first().click();
-    expect(await item("results rejected").innerText()).not.toContain("left out.");
+    // A normal window has room for every value.
+    for (const title of ["results rejected", "Battery dipped"]) {
+      await item(title).locator("summary").first().click();
+      await item(title).locator("svg").first().waitFor();
+      expect(await item(title).innerText()).not.toContain("left out");
+    }
   });
 
   test("everything works by keyboard", async () => {

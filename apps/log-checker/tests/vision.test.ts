@@ -181,7 +181,7 @@ describe("the graph of rejected results", () => {
   });
 
   test("leaves out expected reasons, as the title does", async () => {
-    const line = await drawn((w) => results(w, 10, [["High Ambiguity", 30], ["Spinning Too Fast", 100]]));
+    const line = await drawn((w) => results(w, 9, [["High Ambiguity", 27], ["Spinning Too Fast", 100]]));
     // All that count are before 15 s. After that every result was rejected on purpose, so there is no share.
     expect(line.series).toEqual({ t: [10], v: [75] });
   });

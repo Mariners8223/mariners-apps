@@ -1,5 +1,6 @@
 import type { Series, Value } from "../model.ts";
 import type { Interval } from "../run/phases.ts";
+import type { Evidence } from "./types.ts";
 
 /** Room for rounding errors when comparing durations. */
 const EPSILON = 1e-9;
@@ -70,6 +71,26 @@ export function stretches(within: Interval[]): Interval[] {
     const edge = (i: number) => (i === parts ? end : start + ((end - start) * i) / parts);
     return Array.from({ length: parts }, (_, i) => ({ start: edge(i), end: edge(i + 1) }));
   });
+}
+
+/** Finds the part that holds a time. Ask for times in order. Undefined: outside every part. */
+export function partFinder<T extends Interval>(parts: T[]): (t: number) => T | undefined {
+  let i = 0;
+  return (t) => {
+    // A shared edge belongs to the part that starts there, or one value could fill a gap.
+    while (i < parts.length && (parts[i].end < t || parts[i + 1]?.start <= t)) i++;
+    return i < parts.length && t >= parts[i].start ? parts[i] : undefined;
+  };
+}
+
+/** How many of `total` were `hit` in each part, in % for a graph. A part with nothing to count leaves a gap. */
+export function shares(parts: (Interval & { total: number; hit: number })[]): Pick<Evidence, "unit" | "series" | "until"> {
+  const drawn = parts.filter(({ total }) => total > 0);
+  return {
+    unit: "%",
+    series: { t: drawn.map(({ start }) => start), v: drawn.map(({ total, hit }) => (hit / total) * 100) },
+    until: drawn.map(({ end }) => end),
+  };
 }
 
 /** `periods` without the `holes`. What is cut down to nothing is dropped. Both must be in order. */

@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { spans, stretches } from "../src/checks/spans.ts";
+import { spans, partFinder, stretches } from "../src/checks/spans.ts";
 
 const high = (v: number) => v > 0;
 
@@ -22,4 +22,10 @@ test("stretches are about 5 s, fill each period and never reach outside it", () 
     at(10, 15), at(15, 20), at(20, 25), at(28, 34), at(34, 40), at(50, 51),
   ]);
   expect(stretches([])).toEqual([]);
+});
+
+test("a time on a shared edge belongs to the part that starts there", () => {
+  const parts = [{ start: 10, end: 15 }, { start: 15, end: 20 }, { start: 25, end: 30 }];
+  const partAt = partFinder(parts);
+  expect([9, 10, 15, 20, 22, 25, 30, 31].map((t) => parts.indexOf(partAt(t)!))).toEqual([-1, 0, 1, 1, -1, 2, 2, -1]);
 });

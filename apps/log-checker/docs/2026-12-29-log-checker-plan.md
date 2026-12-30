@@ -340,7 +340,7 @@ test("clocks not aligned", () => expect(r.messages).toContain("Couldn't line up 
 ```
 
 - [ ] **Step 2:** Run `npm test`. Expected: FAIL.
-- [ ] **Step 3:** Implement. `when` is `phaseLabel` of the start, or `Whole match`. Cut evidence to 5 s either side of the item (all of it for whole-match items) and at most 400 points, keeping each slice's lowest and highest value so dips stay visible.
+- [ ] **Step 3:** Implement. `when` is `phaseLabel` of the start, or `Whole match`. Cut evidence to 5 s either side of the item (all of it for whole-match items) and at most 2000 points, keeping each slice's lowest and highest value so dips stay visible.
 - [ ] **Step 4:** Run `npm test`. Expected: PASS. Commit `Build the sorted report`.
 
 ### Task 9: The page

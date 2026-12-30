@@ -27,8 +27,8 @@ export interface Report {
 
 /** How much of a graph is shown either side of an item. */
 const AROUND_SEC = 5;
-/** The most points one graph gets. */
-const MAX_POINTS = 400;
+/** The most points one graph gets. At 50 values a second that is 40 s, so only long items lose any. */
+const MAX_POINTS = 2000;
 /** Room for rounding errors when comparing times. */
 const EPSILON = 1e-9;
 const RANK: Record<Severity, number> = { serious: 0, warning: 1, note: 2 };

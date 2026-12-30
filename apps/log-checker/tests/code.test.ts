@@ -201,11 +201,36 @@ describe("slow loops", () => {
         key: "code.loops",
         severity: "warning",
         title: "10% of loops took longer than 25 ms",
-        detail: ["The slowest took 39 ms"],
-        at: { start: 11.18, end: 11.18 },
+        detail: ["The slowest took 39 ms, at Teleop 0:01"],
+        at: null,
         count: 10,
+        countText: "10 of 100 loops were too slow",
       },
     ]);
+  });
+
+  test("the graph is the share the title is about, with gaps", async () => {
+    const run = await robotRun(
+      (w) => {
+        for (let i = 0; i < 70 * 50; i++) {
+          const t = i / 50;
+          // No loops at all from 15 s to 20 s. Slow ones while disabled do not count.
+          if (t >= 15 && t < 20) continue;
+          const slow = t < 10 || (t < 15 ? i % 5 === 0 : i % 10 === 0);
+          cycle(w, t, t === 52 ? 140 : slow ? 30 : 10 + (i % 3));
+        }
+      },
+      [{ start: 10, end: 25, mode: "auto" }, { start: 28, end: 58, mode: "teleop" }],
+    );
+    const [finding] = loopsCheck.run(run, limits).findings;
+    expect(finding.detail).toEqual(["The slowest took 140 ms, at Teleop 0:24"]);
+    const [line] = finding.evidence;
+    expect(line).toMatchObject({ label: "Loops over 25 ms", unit: "%", limit: 5 });
+    expect(line.series.t).toEqual([10, 20, 28, 33, 38, 43, 48, 53]);
+    expect(line.until).toEqual([15, 25, 33, 38, 43, 48, 53, 58]);
+    expect(line.series.v).toEqual([20, ...Array(7).fill(10)].map((v) => expect.closeTo(v, 0)));
+    const average = line.series.v.reduce((sum, v) => sum + v, 0) / line.series.v.length;
+    expect(Math.abs(average - Number.parseFloat(finding.title))).toBeLessThan(1);
   });
 
   test("2% is fine", async () => {

@@ -3,7 +3,7 @@ import { type Series, valueAt } from "../model.ts";
 import type { Source } from "../run/load.ts";
 import type { Interval, Phase } from "../run/phases.ts";
 import { format } from "./format.ts";
-import { flags, held, numbers, spans, stretches } from "./spans.ts";
+import { flags, held, numbers, partFinder, shares, spans, stretches } from "./spans.ts";
 import type { Check, CheckResult, Finding, Skipped } from "./types.ts";
 
 const CONNECTED = /^Camera\/(.+)\/IsConnected$/i;
@@ -88,7 +88,7 @@ interface Results {
   rejected: number;
   reasons: Map<string, number>;
   /** The same counts for each short stretch of the enabled time. */
-  parts: (Interval & { judged: number; rejected: number })[];
+  parts: (Interval & { total: number; hit: number })[];
 }
 
 /** Null when the log has no pose lists for the camera. */
@@ -99,20 +99,19 @@ function countResults(robot: Source, camera: string, phases: Interval[], { visio
   if (!accepted && !rejectedPoses) return null;
   const reasonLists = field("Rejected Reason") ?? { t: [], v: [] };
 
-  const parts = stretches(phases).map((part) => ({ ...part, judged: 0, rejected: 0 }));
+  const parts = stretches(phases).map((part) => ({ ...part, total: 0, hit: 0 }));
   const reasons = new Map<string, number>();
   // A list is written only when it changes, so each record is one loop's results.
   const loops = (raw: Series | null) => {
     const { t, v } = numbers(raw ?? { t: [], v: [] });
-    let p = 0;
+    const partAt = partFinder(parts);
     return t.flatMap((time, i) => {
-      while (p < parts.length && parts[p].end < time) p++;
-      const part = parts[p];
+      const part = partAt(time);
       // Outside every part means disabled.
-      return part === undefined || time < part.start ? [] : [{ t: time, count: Math.floor(v[i] / POSE_BYTES), part }];
+      return part === undefined ? [] : [{ t: time, count: Math.floor(v[i] / POSE_BYTES), part }];
     });
   };
-  for (const { count, part } of loops(accepted)) part.judged += count;
+  for (const { count, part } of loops(accepted)) part.total += count;
   for (const { t, count, part } of loops(rejectedPoses)) {
     // The reasons are written only when they change, so take the ones in force.
     const list = valueAt(reasonLists, t);
@@ -122,11 +121,11 @@ function countResults(robot: Source, camera: string, phases: Interval[], { visio
       reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
       if (vision.expectedReasons.includes(reason)) onPurpose++;
     }
-    part.rejected += count - onPurpose;
-    part.judged += count - onPurpose;
+    part.hit += count - onPurpose;
+    part.total += count - onPurpose;
   }
-  const total = (of: "judged" | "rejected") => parts.reduce((sum, part) => sum + part[of], 0);
-  return { judged: total("judged"), rejected: total("rejected"), reasons, parts };
+  const sum = (of: "total" | "hit") => parts.reduce((all, part) => all + part[of], 0);
+  return { judged: sum("total"), rejected: sum("hit"), reasons, parts };
 }
 
 function rejected(camera: string, { judged, rejected, reasons, parts }: Results, { vision }: Limits): Finding[] {
@@ -144,8 +143,6 @@ function rejected(camera: string, { judged, rejected, reasons, parts }: Results,
   }
 
   const serious = share > vision.rejectSerious;
-  // A share needs results, so the graph has a gap where there were none.
-  const drawn = parts.filter((part) => part.judged > 0);
   return [
     {
       key: `vision.rejected.${camera}`,
@@ -160,9 +157,7 @@ function rejected(camera: string, { judged, rejected, reasons, parts }: Results,
       evidence: [
         {
           label: `${camera} results rejected`,
-          unit: "%",
-          series: { t: drawn.map(({ start }) => start), v: drawn.map((part) => (part.rejected / part.judged) * 100) },
-          until: drawn.map(({ end }) => end),
+          ...shares(parts),
           limit: vision.rejectWarn * 100,
           ...(serious && { seriousLimit: vision.rejectSerious * 100 }),
         },
