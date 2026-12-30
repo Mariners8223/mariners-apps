@@ -6,7 +6,7 @@ Apps that automate team tasks for FRC team Mariners 8223. The repo is public so 
 
 | App | What it does | Development branch |
 | --- | --- | --- |
-| _None yet_ | | |
+| [log-checker](apps/log-checker/) | Finds odd things in AdvantageKit and Driver Station logs | log-checker |
 
 ## How this repo works
 
