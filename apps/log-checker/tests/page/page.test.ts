@@ -1,9 +1,9 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Browser, type BrowserContext, chromium, type Page } from "playwright";
+import { type Browser, type BrowserContext, chromium, type Locator, type Page } from "playwright";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
-import { healthyRobotLog, oddDsLog, oddRobotLog } from "../support/match.ts";
+import { healthyRobotLog, lateBrownout, oddDsLog, oddRobotLog } from "../support/match.ts";
 import { dsLog, robotLog } from "../support/runs.ts";
 
 const PAGE = new URL("../../log-checker.html", import.meta.url).href;
@@ -101,8 +101,9 @@ describe("a robot log and a Driver Station log", () => {
     await dip.locator("summary").first().click();
     const graph = dip.locator("svg").first();
     await graph.waitFor();
-    expect(await graph.locator(".limit").count()).toBe(1);
-    expect(await graph.textContent()).toContain("limit 8 V");
+    // A serious dip crossed both limits.
+    expect(await graph.locator(".limit-name").allTextContents()).toEqual(["warning limit 8 V", "serious limit 7 V"]);
+    expect(await graph.locator(".limit").count()).toBe(2);
     expect(await graph.locator(".period").count()).toBe(1);
     // Steps, not slopes: only level and upright strokes.
     expect(await graph.locator(".line").getAttribute("d")).toMatch(/^M[\d.,-]+([HV][\d.-]+)+$/);
@@ -162,8 +163,13 @@ describe("a robot log and a Driver Station log", () => {
   test("a repeated problem says that the worst one is shown", async () => {
     expect(await item("Back Camera disconnected").innerText()).toContain("2 times, worst one shown");
     expect(await item("Console error").innerText()).toContain("6 times, first one shown");
-    // Its count is of results, not of moments.
-    expect(await item("results rejected").innerText()).not.toContain("worst one shown");
+    // These count something else than moments with a worst one.
+    expect(await item("results rejected").innerText()).toMatch(/\d+ of \d+ results were rejected/);
+    const errors = await item("CAN port 0 errors went up by 48").innerText();
+    expect(errors).toContain("It went up 5 times. The biggest jump, by 28, is shown");
+    for (const title of ["results rejected", "CAN port 0 errors"]) {
+      expect(await item(title).innerText()).not.toContain("worst one shown");
+    }
   });
 
   test("raw console text stays out of the list", async () => {
@@ -174,12 +180,88 @@ describe("a robot log and a Driver Station log", () => {
     expect(await error.locator("svg").count()).toBe(0);
   });
 
+  test("a whole-match graph shows what its title says, with a gap while disabled", async () => {
+    const rejected = item("results rejected");
+    await rejected.locator("summary").first().click();
+    const percent = Number.parseFloat(/(\d+)% of results/.exec(await rejected.innerText())![1]);
+    await rejected.getByText("Show the numbers").click();
+    await rejected.locator("tbody tr").first().waitFor();
+    const rows = await rejected.locator("tbody tr").allInnerTexts();
+    const drawn = rows.slice(1).map((row) => Number.parseFloat(row.split("\t")[1]));
+    // 15 s of auto and 135 s of teleop.
+    expect(drawn).toHaveLength(30);
+    for (const value of drawn) expect(Math.abs(value - percent)).toBeLessThan(3);
+    expect(rows[1]).toContain("0:10 to 0:15");
+    // One stroke for auto and one for teleop.
+    expect((await rejected.locator("path.line").getAttribute("d"))!.match(/M/g)).toHaveLength(2);
+    const box = (await rejected.locator("svg").boundingBox())!;
+    const readAt = async (sec: number) => {
+      // The plot starts right of the axis numbers, so aim by the known strokes instead of a fixed place.
+      const [autoStart, teleopEnd] = await rejected.locator("path.line").evaluate((path) => {
+        const { x, width } = (path as SVGPathElement).getBBox();
+        return [x, x + width];
+      });
+      await page.mouse.move(box.x + autoStart + ((sec - 10) / 153) * (teleopEnd - autoStart), box.y + 80);
+      return rejected.locator(".key").innerText();
+    };
+    expect(await readAt(60)).toMatch(/6\d(\.\d)?%/);
+    expect(await readAt(26.5)).toContain("no value");
+  });
+
+  test("a graph with values left out says so, in the caption and in the table", async () => {
+    const hot = item("Front Right Drive Motor reached");
+    await hot.locator("summary").first().click();
+    await hot.getByText("Show the numbers").click();
+    await hot.locator("tbody tr").first().waitFor();
+    expect(await hot.locator("figcaption").innerText()).toContain("some were left out");
+    expect(await hot.locator(".numbers").innerText()).toContain("some were left out");
+    await item("results rejected").locator("summary").first().click();
+    expect(await item("results rejected").innerText()).not.toContain("left out.");
+  });
+
   test("everything works by keyboard", async () => {
-    await item("Battery dipped").locator("summary").first().focus();
-    await page.keyboard.press("Enter");
-    await item("Battery dipped").locator("svg").first().waitFor();
-    await page.keyboard.press("Tab");
-    expect(await page.evaluate(() => getComputedStyle(document.activeElement!).outlineStyle)).not.toBe("none");
+    const focused = (locator: Locator) => locator.evaluate((node) => node === document.activeElement);
+    const outlined = () => page.evaluate(() => getComputedStyle(document.activeElement!).outlineStyle !== "none");
+    const press = (key: string) => page.keyboard.press(key);
+    /** Tabs on until it gets there. Fails when it never does. */
+    const tabTo = async (locator: Locator) => {
+      for (let i = 0; i < 60; i++) {
+        await press("Tab");
+        if (await focused(locator)) return expect(await outlined()).toBe(true);
+      }
+      throw new Error("Tab never reached it");
+    };
+    await page.locator("#choose").focus();
+
+    await tabTo(checkbox(/^Connection/));
+    await press("Space");
+    expect(await item("Lost connection").isVisible()).toBe(false);
+
+    const dip = item("Battery dipped");
+    await tabTo(dip.locator("summary").first());
+    await press("Enter");
+    await dip.locator("svg").first().waitFor();
+    await tabTo(dip.getByRole("link", { name: /Lost connection/ }));
+    await press("Enter");
+    // The link turns the filter back on and moves to the item.
+    expect(await focused(item("Lost connection").locator("summary").first())).toBe(true);
+    expect(await checkbox(/^Connection/).isChecked()).toBe(true);
+
+    await checkbox(/^Serious/).focus();
+    await press("Space");
+    await tabTo(page.getByRole("button", { name: "Show all" }));
+    await press("Enter");
+    expect(await item("Battery dipped").isVisible()).toBe(true);
+    expect(await focused(checkbox(/^Serious/))).toBe(true);
+  });
+
+  test("only a filter that is off looks off", async () => {
+    const colour = (name: RegExp) => checkbox(name).evaluate((box) => getComputedStyle(box.parentElement!).color);
+    const on = await colour(/^Power/);
+    await checkbox(/^Vision/).uncheck();
+    expect(await colour(/^Vision/)).not.toBe(on);
+    expect(await colour(/^Power/)).toBe(on);
+    expect(on).toBe(await page.evaluate(() => getComputedStyle(document.body).color));
   });
 
   test("nothing scrolls sideways at 390 px", async () => {
@@ -194,10 +276,14 @@ describe("a robot log and a Driver Station log", () => {
     expect(await widerThanScreen()).toBe(0);
   });
 
-  test("start over clears the page", async () => {
+  test("start over clears the page and the filters", async () => {
+    await checkbox(/^Power/).uncheck();
     await page.getByRole("button", { name: "Start over" }).click();
     expect(await page.locator("#files li").count()).toBe(0);
     expect(await page.locator("#report").isVisible()).toBe(false);
+    await drop([robot]);
+    await item("Battery dipped").waitFor();
+    expect(await page.getByRole("checkbox", { checked: true }).count()).toBe(9);
   });
 });
 
@@ -315,6 +401,26 @@ describe("what it says", () => {
     expect(await none.locator(".body").innerText()).toContain("The log has no values around this moment");
     expect(await none.locator("svg").count()).toBe(0);
     await seen(/nothing is linked between them/);
+  });
+
+  test("a graph stops where its log ends", async () => {
+    await drop(lateBrownout(47.98));
+    const late = item("Brownout");
+    await late.locator("summary").first().click();
+    const graph = late.locator("svg");
+    expect(await graph.textContent()).toContain("The robot log ends here");
+    const right = (selector: string) => graph.locator(selector).evaluate((node) => {
+      const { x, width } = (node as SVGGraphicsElement).getBBox();
+      return x + width;
+    });
+    expect(Math.abs((await right(".line")) - (await right(".log-end")))).toBeLessThan(0.2);
+    const shaded = (await graph.locator(".period").boundingBox())!;
+    expect(await right(".line")).toBeLessThan(await graph.locator(".period").evaluate((node) => (node as SVGRectElement).x.baseVal.value));
+    await page.mouse.move(shaded.x + shaded.width / 2, shaded.y + 50);
+    expect(await late.locator(".key").innerText()).toContain("no value");
+    await late.getByText("Show the numbers").click();
+    await late.locator("tbody tr").first().waitFor();
+    expect((await late.locator("tbody tr").allInnerTexts()).at(-1)).toMatch(/^-3\.02 s\s+The robot log ends here$/);
   });
 
   test("text from a log is never read as HTML", async () => {

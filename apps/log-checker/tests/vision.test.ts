@@ -1,6 +1,8 @@
 import { describe, expect, test } from "vitest";
 import { visionCheck } from "../src/checks/vision.ts";
 import { limits } from "../src/limits.ts";
+import { loadRun } from "../src/run/load.ts";
+import { oddRobotLog } from "./support/match.ts";
 import { robotRun } from "./support/runs.ts";
 import type { WpilogWriter } from "./support/wpilogWriter.ts";
 
@@ -103,6 +105,7 @@ describe("rejected results", () => {
       severity: "warning",
       at: null,
       count: 117,
+      countText: "117 of 183 results were rejected",
       title: "Front Camera: 64% of results rejected",
       detail: ["High Ambiguity 71, Distance from Tag 40, Invalid Location 6"],
     });
@@ -158,6 +161,39 @@ describe("rejected results", () => {
       for (let i = 0; i < 30; i++) poses(w, "Rejected", 1 + i * 0.1, 1);
     });
     expect(findings).toEqual([]);
+  });
+});
+
+describe("the graph of rejected results", () => {
+  const drawn = async (build: (w: WpilogWriter) => void) => {
+    const { evidence } = (await check(build)).findings[0];
+    expect(evidence).toHaveLength(1);
+    return evidence[0];
+  };
+
+  test("agrees with the title on the made-up match", async () => {
+    const { run } = await loadRun([{ name: "robot.wpilog", data: oddRobotLog() }]);
+    const found = visionCheck.run(run, limits).findings.find(({ key }) => key === `vision.rejected.${CAM}`)!;
+    const { series, unit, limit } = found.evidence[0];
+    const average = series.v.reduce((sum, v) => sum + v, 0) / series.v.length;
+    expect(Math.abs(average - Number.parseFloat(found.title.split(": ")[1]))).toBeLessThan(3);
+    expect({ unit, limit }).toEqual({ unit: "%", limit: 50 });
+  });
+
+  test("leaves out expected reasons, as the title does", async () => {
+    const line = await drawn((w) => results(w, 10, [["High Ambiguity", 30], ["Spinning Too Fast", 100]]));
+    // All that count are before 15 s. After that every result was rejected on purpose, so there is no share.
+    expect(line.series).toEqual({ t: [10], v: [75] });
+  });
+
+  test("has no line where there were no results", async () => {
+    const line = await drawn((w) => {
+      for (let i = 0; i < 30; i++) poses(w, "Rejected", 11 + i * 0.1, 1);
+      for (let i = 0; i < 30; i++) poses(w, i < 10 ? "Accepted" : "Rejected", 41 + i * 0.1, 1);
+    });
+    expect(line.series.t).toEqual([10, 40]);
+    expect(line.until).toEqual([15, 45]);
+    expect(line.series.v).toEqual([100, expect.closeTo(66.67, 1)]);
   });
 });
 

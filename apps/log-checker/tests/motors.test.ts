@@ -72,6 +72,35 @@ describe("partners", () => {
     ]);
   });
 
+  test("the graph shows averages of the motor and of the middle of its group, with gaps while disabled", async () => {
+    const run = await robotRun(
+      (w) =>
+        [200, 90, 100, 110].forEach((value, i) => {
+          alive(w, DRIVES[i]);
+          put(w, DRIVES[i], "PowerDraw", 0, value);
+          // Half of the second stretch of 5 s at no power for the first motor.
+          if (i === 0) for (const [t, watts] of [[15, 0], [17.5, 200]]) put(w, DRIVES[i], "PowerDraw", t, watts);
+        }),
+      [{ start: 10, end: 25, mode: "auto" }, { start: 28, end: 38, mode: "teleop" }],
+    );
+    const { evidence } = motorsCheck.run(run, limits).findings.find(({ key }) => key === `motor.partner.${FL}`)!;
+    expect(evidence).toEqual([
+      {
+        label: "Front_Left Drive Motor",
+        unit: "W",
+        series: { t: [10, 15, 20, 28, 33], v: [200, 100, 200, 200, 200] },
+        until: [15, 20, 25, 33, 38],
+      },
+      {
+        label: "Middle of the 4 Drive Motor motors",
+        unit: "W",
+        // With the first motor at 100 the middle of 90, 100, 100 and 110 is 100, else that of 90, 100, 110 and 200.
+        series: { t: [10, 15, 20, 28, 33], v: [105, 100, 105, 105, 105] },
+        until: [15, 20, 25, 33, 38],
+      },
+    ]);
+  });
+
   test("the average is over time, not records", async () => {
     const findings = await found((w) => {
       for (const motor of DRIVES) {

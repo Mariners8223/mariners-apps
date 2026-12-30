@@ -1,3 +1,4 @@
+import { isOutOfMemory } from "../outOfMemory.ts";
 import * as xz from "xz-decompress";
 
 // The package is CommonJS: Node puts its exports under `default`, bundlers may not.
@@ -17,7 +18,9 @@ export async function unpackXz(data: Uint8Array): Promise<{ data: Uint8Array; tr
   try {
     const reader = new XzReadableStream(input).getReader();
     for (let next = await reader.read(); !next.done; next = await reader.read()) chunks.push(next.value);
-  } catch {
+  } catch (error) {
+    // Too big is not the same as cut off.
+    if (isOutOfMemory(error)) throw error;
     truncated = true;
   }
 

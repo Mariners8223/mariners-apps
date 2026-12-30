@@ -3,7 +3,7 @@ import { type Series, valueAt } from "../model.ts";
 import type { Source } from "../run/load.ts";
 import type { Interval, Phase } from "../run/phases.ts";
 import { format } from "./format.ts";
-import { flags, held, numbers, spans } from "./spans.ts";
+import { flags, held, numbers, spans, stretches } from "./spans.ts";
 import type { Check, CheckResult, Finding, Skipped } from "./types.ts";
 
 const CONNECTED = /^Camera\/(.+)\/IsConnected$/i;
@@ -87,8 +87,8 @@ interface Results {
   judged: number;
   rejected: number;
   reasons: Map<string, number>;
-  /** How many were rejected in each loop, on purpose or not. */
-  series: Series<number>;
+  /** The same counts for each short stretch of the enabled time. */
+  parts: (Interval & { judged: number; rejected: number })[];
 }
 
 /** Null when the log has no pose lists for the camera. */
@@ -99,35 +99,37 @@ function countResults(robot: Source, camera: string, phases: Interval[], { visio
   if (!accepted && !rejectedPoses) return null;
   const reasonLists = field("Rejected Reason") ?? { t: [], v: [] };
 
-  const out: Results = { judged: 0, rejected: 0, reasons: new Map(), series: { t: [], v: [] } };
+  const parts = stretches(phases).map((part) => ({ ...part, judged: 0, rejected: 0 }));
+  const reasons = new Map<string, number>();
   // A list is written only when it changes, so each record is one loop's results.
   const loops = (raw: Series | null) => {
     const { t, v } = numbers(raw ?? { t: [], v: [] });
-    return t.flatMap((time, i) =>
-      phases.some(({ start, end }) => time >= start && time <= end)
-        ? [{ t: time, count: Math.floor(v[i] / POSE_BYTES) }]
-        : [],
-    );
+    let p = 0;
+    return t.flatMap((time, i) => {
+      while (p < parts.length && parts[p].end < time) p++;
+      const part = parts[p];
+      // Outside every part means disabled.
+      return part === undefined || time < part.start ? [] : [{ t: time, count: Math.floor(v[i] / POSE_BYTES), part }];
+    });
   };
-  for (const { count } of loops(accepted)) out.judged += count;
-  for (const { t, count } of loops(rejectedPoses)) {
-    out.series.t.push(t);
-    out.series.v.push(count);
+  for (const { count, part } of loops(accepted)) part.judged += count;
+  for (const { t, count, part } of loops(rejectedPoses)) {
     // The reasons are written only when they change, so take the ones in force.
     const list = valueAt(reasonLists, t);
     let onPurpose = 0;
     for (const reason of Array.isArray(list) ? list.slice(0, count) : []) {
       if (typeof reason !== "string" || reason === "") continue;
-      out.reasons.set(reason, (out.reasons.get(reason) ?? 0) + 1);
+      reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
       if (vision.expectedReasons.includes(reason)) onPurpose++;
     }
-    out.rejected += count - onPurpose;
-    out.judged += count - onPurpose;
+    part.rejected += count - onPurpose;
+    part.judged += count - onPurpose;
   }
-  return out;
+  const total = (of: "judged" | "rejected") => parts.reduce((sum, part) => sum + part[of], 0);
+  return { judged: total("judged"), rejected: total("rejected"), reasons, parts };
 }
 
-function rejected(camera: string, { judged, rejected, reasons, series }: Results, { vision }: Limits): Finding[] {
+function rejected(camera: string, { judged, rejected, reasons, parts }: Results, { vision }: Limits): Finding[] {
   const share = rejected / judged;
   if (share <= vision.rejectWarn) return [];
   const percent = format(share * 100, 0, vision.rejectWarn * 100, vision.rejectSerious * 100);
@@ -141,17 +143,30 @@ function rejected(camera: string, { judged, rejected, reasons, series }: Results
     detail.push(`${onPurpose.join(", ")} is rejected on purpose, so it is not in the percentage`);
   }
 
+  const serious = share > vision.rejectSerious;
+  // A share needs results, so the graph has a gap where there were none.
+  const drawn = parts.filter((part) => part.judged > 0);
   return [
     {
       key: `vision.rejected.${camera}`,
       group: "vision",
-      severity: share > vision.rejectSerious ? "serious" : "warning",
+      severity: serious ? "serious" : "warning",
       source: "robot",
       title: `${camera}: ${percent}% of results rejected`,
       detail,
       at: null,
       count: rejected,
-      evidence: [{ label: `${camera} rejected per loop`, unit: "", series }],
+      countText: `${rejected} of ${judged} results were rejected`,
+      evidence: [
+        {
+          label: `${camera} results rejected`,
+          unit: "%",
+          series: { t: drawn.map(({ start }) => start), v: drawn.map((part) => (part.rejected / part.judged) * 100) },
+          until: drawn.map(({ end }) => end),
+          limit: vision.rejectWarn * 100,
+          ...(serious && { seriousLimit: vision.rejectSerious * 100 }),
+        },
+      ],
     },
   ];
 }

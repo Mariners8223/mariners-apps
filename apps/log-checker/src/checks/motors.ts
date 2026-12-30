@@ -4,8 +4,8 @@ import type { Source } from "../run/load.ts";
 import type { Interval, Phase } from "../run/phases.ts";
 import { format } from "./format.ts";
 import { motorNames, partnerGroup, shortName } from "./motorNames.ts";
-import { held, numbers, spans } from "./spans.ts";
-import type { Check, CheckResult, Finding, Group, Skipped } from "./types.ts";
+import { held, numbers, spans, stretches } from "./spans.ts";
+import type { Check, CheckResult, Evidence, Finding, Group, Skipped } from "./types.ts";
 
 /** What a motor controller measures. Position and velocity can come from a separate encoder. */
 const MEASURED = ["CurrentDraw", "CurrentOutput", "VoltageInput", "VoltageOutput", "Temperature", "DutyCycle"];
@@ -137,17 +137,26 @@ function hot({ name, fields }: Motor, phases: Phase[], { motors }: Limits): Find
   const high = spans(series, (v) => v > motors.hotWarnC, 0, phases);
   if (high.length === 0) return [];
   const worst = high.reduce((a, b) => (b.max > a.max ? b : a));
+  const serious = worst.max > motors.hotSeriousC;
   return [
     {
       key: `motor.hot.${name}`,
       group: "drive",
-      severity: worst.max > motors.hotSeriousC ? "serious" : "warning",
+      severity: serious ? "serious" : "warning",
       source: "robot",
       title: `${shortName(name)} reached ${format(worst.max, 0, motors.hotWarnC, motors.hotSeriousC)} C`,
       detail: [],
       at: { start: worst.start, end: worst.end },
       count: high.length,
-      evidence: [{ label: `${shortName(name)} temperature`, unit: "C", series, limit: motors.hotWarnC }],
+      evidence: [
+        {
+          label: `${shortName(name)} temperature`,
+          unit: "C",
+          series,
+          limit: motors.hotWarnC,
+          ...(serious && { seriousLimit: motors.hotSeriousC }),
+        },
+      ],
     },
   ];
 }
@@ -177,14 +186,12 @@ function harder(group: Member[], phases: Phase[], { motors }: Limits): Finding[]
     return sec > 0 ? [{ ...member, watts: joules / sec }] : [];
   });
   if (averages.length < motors.partnerMin) return [];
-  const sorted = averages.map(({ watts }) => watts).sort((a, b) => a - b);
-  const middle = sorted.length / 2;
-  const median = (sorted[Math.floor(middle)] + sorted[Math.ceil(middle) - 1]) / 2;
+  const median = middleOf(averages.map(({ watts }) => watts));
   const kind = shortName(partnerGroup(group[0].name));
 
   return averages
     .filter(({ watts }) => watts >= motors.partnerMinW && watts > median * motors.partnerRatio + EPSILON)
-    .map(({ name, watts, power }) => {
+    .map(({ name, watts }) => {
       // Braking counts as negative power, so the middle can be nothing, and then there is no ratio.
       const times = median > 0 ? `${format(watts / median, 1, motors.partnerRatio)} times` : "far more than";
       return {
@@ -198,9 +205,50 @@ function harder(group: Member[], phases: Phase[], { motors }: Limits): Finding[]
         ],
         at: null,
         count: 1,
-        evidence: [{ label: `${shortName(name)} power`, unit: "W", series: power }],
+        evidence: partnerEvidence(name, averages, `Middle of the ${averages.length} ${kind} motors`, phases),
       };
     });
+}
+
+/** What the title compares, over the match: the average power of the motor and the middle of its group. */
+function partnerEvidence(name: string, group: Member[], middleLabel: string, phases: Phase[]): Evidence[] {
+  const parts = stretches(phases);
+  const averages = new Map(group.map((member) => [member.name, averageIn(member.power, parts)]));
+  const line = (label: string, values: (number | undefined)[]): Evidence => {
+    const drawn = parts.flatMap(({ start, end }, i) => {
+      const v = values[i];
+      return v === undefined ? [] : [{ start, end, v }];
+    });
+    return {
+      label,
+      unit: "W",
+      series: { t: drawn.map(({ start }) => start), v: drawn.map(({ v }) => v) },
+      until: drawn.map(({ end }) => end),
+    };
+  };
+  const middles = parts.map((_, i) => {
+    const known = [...averages.values()].flatMap((values) => values[i] ?? []);
+    return known.length > 0 ? middleOf(known) : undefined;
+  });
+  return [line(shortName(name), averages.get(name)!), line(middleLabel, middles)];
+}
+
+/** The average in each part, over time. Undefined where nothing was logged yet. */
+function averageIn(series: Series<number>, parts: Interval[]): (number | undefined)[] {
+  const sums = parts.map(() => ({ sec: 0, sum: 0 }));
+  let p = 0;
+  for (const { start, end, v } of held(series, parts)) {
+    while (p < parts.length - 1 && start >= parts[p].end) p++;
+    sums[p].sec += end - start;
+    sums[p].sum += v * (end - start);
+  }
+  return sums.map(({ sec, sum }) => (sec > 0 ? sum / sec : undefined));
+}
+
+function middleOf(values: number[]): number {
+  const sorted = values.toSorted((a, b) => a - b);
+  const middle = sorted.length / 2;
+  return (sorted[Math.floor(middle)] + sorted[Math.ceil(middle) - 1]) / 2;
 }
 
 /** When any measured value of a motor changed, in order. A repeated value is not a change. */

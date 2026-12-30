@@ -26,6 +26,10 @@ const groups = Object.keys(GROUPS) as Group[];
 /** What the filters hide. Kept when more files are added. */
 const off = new Set<Severity | Group>();
 
+export function resetFilters() {
+  off.clear();
+}
+
 export function countsText({ items }: Report): string {
   const [first, second, third] = severities.map((severity) => SEVERITIES[severity].count(countOf(items, { severity })));
   return `${first}, ${second} and ${third}`;
@@ -142,7 +146,7 @@ function list(report: Report): HTMLElement[] {
     return el("label", { className: "chip" }, box, `${name} `, el("span", { className: "n" }, String(n)));
   };
   showAll.addEventListener("click", () => {
-    off.clear();
+    resetFilters();
     update();
     // The button is gone now, so the keyboard needs a new place.
     boxes.get("serious")!.focus();
@@ -260,7 +264,8 @@ function splitDetail(detail: string[]): { short: string[]; long: string[] } {
 }
 
 /** The title is about one case of several, which a bare number would hide. */
-function howOften({ at, count, key }: ReportItem): string {
+function howOften({ at, count, countText, key }: ReportItem): string {
+  if (countText !== undefined) return countText;
   if (at === null) return `${count} times in the whole match`;
   // Messages have no worst one, and a crash is shown at its first message.
   const isMessage = key.startsWith("console.") || (key === "code.crash" && at.start === at.end);

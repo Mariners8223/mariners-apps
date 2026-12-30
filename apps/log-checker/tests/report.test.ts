@@ -279,6 +279,30 @@ describe("evidence", () => {
     expect(items[0].evidence[0].series.t).toEqual([14, 18, 26]);
   });
 
+  test("nothing is held into a window that starts after the log ended", async () => {
+    const run = await bothRuns(robotLog(undefined, [{ start: 10, end: 20, mode: "teleop" }]), dsLog(undefined, [
+      { start: 10, end: 20, mode: "teleop" },
+      { start: 40, end: 60, mode: "teleop" },
+    ]));
+    // The robot log ends at 20.
+    const lined = { ...run, aligned: true, alignmentSure: true };
+    const { items } = report([
+      finding({ key: "far", at: at(50, 51), evidence: [{ label: "x", unit: "V", series: { t: [0], v: [12] } }] }),
+      finding({ key: "near", at: at(22, 23), evidence: [{ label: "x", unit: "V", series: { t: [0], v: [12] } }] }),
+    ], lined);
+    const [near, far] = items;
+    expect(near).toMatchObject({ logEnd: 20, shown: { start: 17, end: 23 } });
+    expect(near.evidence[0].series).toEqual({ t: [17], v: [12] });
+    expect(far.evidence[0].series.t).toEqual([]);
+    // Only the other log knows the phase by then.
+    expect(far.when).toBe("Teleop 0:10");
+  });
+
+  test("a summary is not cut or thinned", () => {
+    const summary = { label: "x", unit: "%", series: { t: [10, 20], v: [40, 60] }, until: [15, 25] };
+    expect(report([finding({ key: "a", at: null, evidence: [summary] })]).items[0].evidence).toEqual([summary]);
+  });
+
   test("whole-match items keep all of it", () => {
     const { items } = report([finding({ key: "a", at: null, evidence })]);
     expect(items[0].evidence[0].series.t).toEqual([0, 8, 14, 18, 26, 27]);
@@ -297,6 +321,7 @@ describe("evidence", () => {
     expect([out.t[0], out.v[0]]).toEqual([97, 11.35]);
     expect([out.t.at(-1), out.v.at(-1)]).toEqual([t.at(-1), v.at(-1)]);
     expect(out.v[out.t.indexOf(t[503])]).toBe(6);
+    expect(items[0].evidence[0].thinned).toBe(true);
     expect(out.t).toEqual([...new Set(out.t)].sort((a, b) => a - b));
   });
 

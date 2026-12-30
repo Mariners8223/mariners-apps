@@ -39,6 +39,7 @@ export function oddRobotLog(): Uint8Array {
       w.put("/RealOutputs/Vision/Front Camera/Rejected Poses", "struct:Pose3d[]", t, new Uint8Array(rejected ? POSE_BYTES : 0));
       w.put("/RealOutputs/Vision/Front Camera/Rejected Reason", "string[]", t, rejected ? [t % 5 < 3 ? "High Ambiguity" : "Distance from Tag"] : []);
     });
+    [0, 3, 7, 12, 40, 48].forEach((errors, i) => w.put("/SystemStats/Network/CAN0/RX/Errors", "int64", i * 20, errors));
     w.put("/Camera/Front Camera/IsConnected", "boolean", 0, true);
     w.put("/Camera/Back Camera/IsConnected", "boolean", 0, true);
     for (const t of [60, 110]) {
@@ -73,6 +74,25 @@ export function oddDsLog(): Uint8Array {
     w.put("DS:/Dscomm/Status/Robot/StatusWord/brownout", "boolean", t(0), false);
     w.put("DS:/Dscomm/Status/Robot/StatusWord/brownout", "boolean", t(170), false);
   }, enabled, from);
+}
+
+/** A brownout at 51 to 53 s that only the Driver Station log saw, and a robot log that ends at `robotEnd`. */
+export function lateBrownout(robotEnd: number): { name: string; data: Uint8Array }[] {
+  const flag = "DS:/Dscomm/Status/Robot/StatusWord/brownout";
+  const auto: Phase = { start: 10, end: 20, mode: "auto" };
+  const robot = robotLog((w) => {
+    for (let i = 0; i / 50 < robotEnd; i++) {
+      w.put("/SystemStats/BatteryVoltage", "double", i / 50, 11.9 + wobble(i / 50, 1) * 0.2);
+      w.put("/Motors/Drive/Left Motor/CurrentDraw", "double", i / 50, 40);
+    }
+    w.put("/SystemStats/BatteryVoltage", "double", robotEnd, 11.9);
+  }, [auto, { start: 25, end: Infinity, mode: "teleop" }]);
+  const ds = dsLog((w) => {
+    w.put(flag, "boolean", 0, false);
+    w.put(flag, "boolean", 51, true);
+    w.put(flag, "boolean", 53, false);
+  }, [auto, { start: 25, end: 55, mode: "teleop" }]);
+  return [{ name: "robot.wpilog", data: robot }, { name: "ds.wpilog", data: ds }];
 }
 
 /** A robot log without anything odd in it. */

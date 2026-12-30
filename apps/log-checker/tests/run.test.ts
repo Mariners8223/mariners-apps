@@ -475,3 +475,25 @@ describe("NI events", () => {
     });
   });
 });
+
+describe("a file that does not fit in memory", () => {
+  // Stands in for a browser without room: the error is the one Chromium gives.
+  const failing = (error: Error) => {
+    const data = robotLog();
+    Object.defineProperty(data, "buffer", { get: () => { throw error; } });
+    return file("big.wpilog", data);
+  };
+
+  test("is called too large, and the other file still loads", async () => {
+    const { files } = await loadRun([failing(new RangeError("Array buffer allocation failed")), file("ds.wpilog", dsLog())]);
+    expect(files).toEqual([
+      { name: "big.wpilog", ok: false, message: "Too large for this browser to open" },
+      { name: "ds.wpilog", ok: true, message: "OK", kind: "ds" },
+    ]);
+  });
+
+  test("is not mixed up with a damaged file, which gives a RangeError too", async () => {
+    const { files } = await loadRun([failing(new RangeError("Offset is outside the bounds of the DataView"))]);
+    expect(files[0].message).toBe("Not a log this page can read");
+  });
+});

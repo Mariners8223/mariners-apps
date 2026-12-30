@@ -1,4 +1,5 @@
 import type { FieldLog, Series, Value } from "../model.ts";
+import { isOutOfMemory } from "../outOfMemory.ts";
 import { readDsevents } from "../readers/niDsevents.ts";
 import { readDslog } from "../readers/niDslog.ts";
 import { readWpilog } from "../readers/wpilog.ts";
@@ -50,6 +51,7 @@ type EventsFile = { kind: "events"; events: { t: number; text: string }[] };
 type Loaded<T> = T & { status: FileStatus };
 
 const UNREADABLE = "Not a log this page can read";
+export const TOO_LARGE = "Too large for this browser to open";
 const NO_DATA = "No data in this file";
 const XZ_MAGIC = [0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00];
 const WPILOG_MAGIC = [...new TextEncoder().encode("WPILOG")];
@@ -141,8 +143,8 @@ function replace(old: { status: FileStatus } | undefined, name: string) {
 async function read({ name, data }: InputFile): Promise<RobotFile | DsFile | EventsFile | string> {
   try {
     return await readContent(name, data);
-  } catch {
-    return UNREADABLE;
+  } catch (error) {
+    return isOutOfMemory(error) ? TOO_LARGE : UNREADABLE;
   }
 }
 

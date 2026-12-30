@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { spans } from "../src/checks/spans.ts";
+import { spans, stretches } from "../src/checks/spans.ts";
 
 const high = (v: number) => v > 0;
 
@@ -14,4 +14,12 @@ test("intervals that touch give one period, intervals apart give two", () => {
   const touching = [{ start: 10, end: 20 }, { start: 20, end: 30 }];
   expect(spans(series, high, 15, touching)).toEqual([{ start: 10, end: 30, min: 1, max: 1 }]);
   expect(spans(series, high, 0, [{ start: 10, end: 20 }, { start: 21, end: 30 }])).toHaveLength(2);
+});
+
+test("stretches are about 5 s, fill each period and never reach outside it", () => {
+  const at = (start: number, end: number) => ({ start, end });
+  expect(stretches([at(10, 25), at(28, 40), at(50, 51)])).toEqual([
+    at(10, 15), at(15, 20), at(20, 25), at(28, 34), at(34, 40), at(50, 51),
+  ]);
+  expect(stretches([])).toEqual([]);
 });

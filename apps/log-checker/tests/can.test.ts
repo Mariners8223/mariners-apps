@@ -85,7 +85,9 @@ describe("odd values and worst cases", () => {
   });
 
   test("usage without error, interface or fault fields lists CAN errors as skipped", async () => {
-    expect(check(await robotRun(busy(40, 1))).skipped).toMatchObject([{ group: "can", what: "CAN errors" }]);
+    expect(check(await robotRun(busy(40, 1))).skipped).toEqual([
+      { group: "can", what: "CAN errors", why: "The robot log does not record them" },
+    ]);
   });
 
   test.each(["RX/Errors", "InterfaceUp"])("with %s, CAN errors are not skipped", async (field) => {
@@ -112,6 +114,8 @@ describe("errors and faults", () => {
     expect(check(run).findings).toMatchObject([
       { key: "can.errors.0", severity: "warning", title: "CAN port 0 errors went up by 12", count: 2, at: { start: 30, end: 30 } },
     ]);
+    // 12 is the sum of both jumps, so the general "worst one shown" would be wrong.
+    expect(check(run).findings[0].countText).toBe("It went up 2 times. The biggest jump, by 9, is shown");
   });
 
   test("rising fault count warns, with how many", async () => {
@@ -168,7 +172,7 @@ describe("sources", () => {
   test("a DS log alone gives usage and says errors are not checked", async () => {
     const result = check(await dsRun((w) => w.put(DS_CAN, "double", 0, 80)));
     expect(result.findings).toMatchObject([{ source: "ds", title: "CAN port 0 usage reached 80%" }]);
-    expect(result.skipped).toMatchObject([{ group: "can", what: "CAN errors" }]);
+    expect(result.skipped).toEqual([{ group: "can", what: "CAN errors", why: "Needs an AdvantageKit log" }]);
   });
 
   test("no CAN data is listed as skipped", async () => {

@@ -297,7 +297,7 @@ legend {
   margin: 0;
   accent-color: var(--accent);
 }
-.chip:has(:not(:checked)) {
+.chip:has(input:not(:checked)) {
   background: none;
   color: var(--ink-2);
 }
@@ -478,6 +478,14 @@ figure {
   stroke: var(--ink-2);
   stroke-width: 1.5;
   stroke-dasharray: 6 4;
+}
+.plot .log-end {
+  stroke: var(--ink);
+  stroke-width: 1.5;
+}
+.plot .log-end-name {
+  fill: var(--ink);
+  font-weight: 600;
 }
 .plot .limit-name {
   fill: var(--ink);

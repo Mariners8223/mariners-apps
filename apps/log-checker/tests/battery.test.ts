@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import { batteryCheck } from "../src/checks/battery.ts";
 import { limits } from "../src/limits.ts";
 import { loadRun, type Run } from "../src/run/load.ts";
+import { lateBrownout } from "./support/match.ts";
 import { dsLog, dsRun, robotLog, robotRun } from "./support/runs.ts";
 import type { WpilogWriter } from "./support/wpilogWriter.ts";
 
@@ -35,7 +36,11 @@ describe("dips", () => {
   });
 
   test("dip to 7.7 V warns", async () => {
-    expect(await findings(dip(7.7))).toMatchObject([{ severity: "warning" }]);
+    const [warning] = await findings(dip(7.7));
+    expect(warning.severity).toBe("warning");
+    expect(warning.evidence[0].seriousLimit).toBeUndefined();
+    const [serious] = await findings(dip(6.6));
+    expect(serious.evidence[0]).toMatchObject({ limit: 8, seriousLimit: 7 });
   });
 
   test("8.8 V is fine", async () => {
@@ -209,6 +214,19 @@ describe("sources", () => {
     expect(result.skipped).toEqual([]);
   });
 
+  test("a brownout after the robot log ended names no motors", async () => {
+    const run = (await loadRun(lateBrownout(47.98))).run;
+    expect(run.alignmentSure).toBe(true);
+    const [late] = check(run).findings;
+    expect(late).toMatchObject({ source: "robot", title: "Brownout for 2.0 s", at: { start: 51, end: 53 } });
+    expect(late.detail.join()).not.toContain("Drawing most");
+    expect(late.evidence.map(({ label }) => label)).toEqual(["Battery"]);
+
+    // The same brownout while the robot log still ran does name them.
+    const [during] = check((await loadRun(lateBrownout(54))).run).findings;
+    expect(during.detail.join()).toContain("Drawing most: Left Motor 40 A");
+  });
+
   test("a flag from a log that cannot be lined up is reported on its own", async () => {
     const run = await both(brownout);
     run.alignmentSure = false;
@@ -227,7 +245,7 @@ describe("sources", () => {
   test("a log with voltage and no brownout flag lists brownouts as skipped and still reports dips", async () => {
     const result = check(await robotRun(dip(7.5)));
     expect(result.findings).toMatchObject([{ key: "battery.dip" }]);
-    expect(result.skipped).toEqual([{ group: "power", what: "Brownouts", why: "Neither log records a usable brownout flag" }]);
+    expect(result.skipped).toEqual([{ group: "power", what: "Brownouts", why: "The robot log does not record a usable brownout flag" }]);
   });
 
   test("a log with voltage and a brownout flag skips neither", async () => {

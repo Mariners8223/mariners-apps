@@ -49,7 +49,7 @@ export const swerveCheck: Check = {
         detail: [],
         at: { start: longest.start, end: longest.end },
         count: periods.length,
-        evidence: [{ label: `${module} magnet (1 orange, 2 red, 3 invalid)`, unit: "", series: known }],
+        evidence: [{ label: `${module} magnet (0 green, 1 orange, 2 red, 3 invalid, -1 not read)`, unit: "", series: known }],
       });
     }
     return { findings, skipped };

@@ -10,8 +10,10 @@ export interface ReportItem extends Finding {
   /** Its place in the list. */
   id: number;
   when: string;
-  /** The time its graphs cover. No log holds a value outside it. */
+  /** The time its graphs cover. */
   shown: Interval;
+  /** When the log its graphs come from ends. Nothing is known after it. */
+  logEnd: number;
   related: { id: number; text: string }[];
 }
 
@@ -55,7 +57,8 @@ export function buildReport(run: Run, checks: Check[] = allChecks, limits: Limit
       id,
       when: when(finding, run),
       shown: shown(finding, run),
-      evidence: finding.evidence.map((evidence) => cut(evidence, finding.at)),
+      logEnd: logEnd(finding, run),
+      evidence: finding.evidence.map((evidence) => cut(evidence, finding.at, logEnd(finding, run))),
       related: [],
     }),
   );
@@ -149,11 +152,18 @@ function startOf({ at }: Finding): number {
 
 function when({ at, source }: Finding, run: Run): string {
   if (at === null) return "Whole match";
-  const from = run[source];
+  const own = run[source];
+  const other = run[source === "robot" ? "ds" : "robot"];
+  // After its own log ended, only the other one knows what the robot was doing.
+  const from = run.aligned && other !== null && at.start > logEnd({ source }, run) ? other : own;
   if (from?.phases) return phaseLabel(from.phases, at.start);
   // Without enabled times there are no phases, and "Disabled" would be a guess.
   const seconds = Math.max(0, Math.floor(at.start - (from?.log.start ?? 0) + 1e-6));
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")} into the log`;
+}
+
+function logEnd({ source }: Pick<Finding, "source">, run: Run): number {
+  return run[source]?.log.end ?? Infinity;
 }
 
 function shown({ at, source }: Finding, run: Run): Interval {
@@ -166,7 +176,9 @@ function shown({ at, source }: Finding, run: Run): Interval {
   };
 }
 
-function cut(evidence: Evidence, at: Interval | null): Evidence {
+function cut(evidence: Evidence, at: Interval | null, logEnd: number): Evidence {
+  // Already a summary: short, and each value belongs to its own stretch of time.
+  if (evidence.until !== undefined) return evidence;
   const from = at === null ? -Infinity : at.start - AROUND_SEC;
   const to = at === null ? Infinity : at.end + AROUND_SEC;
   const { t, v } = evidence.series;
@@ -187,11 +199,13 @@ function cut(evidence: Evidence, at: Interval | null): Evidence {
     inside.t.push(t[i]);
     inside.v.push(v[i]);
   }
-  if (before !== undefined) {
+  // A log that ended before this window says nothing about it.
+  if (before !== undefined && from <= logEnd) {
     inside.t.push(from);
     inside.v.push(before);
   }
-  return { ...evidence, series: thin(inside) };
+  const series = thin(inside);
+  return { ...evidence, series, ...(series !== inside && { thinned: true }) };
 }
 
 /**

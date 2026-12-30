@@ -4,6 +4,7 @@ import type { Run, Source } from "../run/load.ts";
 import type { Interval, Phase } from "../run/phases.ts";
 import { format } from "./format.ts";
 import { motorNames, shortName } from "./motorNames.ts";
+import { notRecorded } from "./reasons.ts";
 import { flags, held, numbers, spans } from "./spans.ts";
 import type { Check, CheckResult, Evidence, Finding, Skipped } from "./types.ts";
 
@@ -39,11 +40,11 @@ export const batteryCheck: Check = {
     const volts = logs.find((log) => log.volts.t.length > 0);
     const flag = volts?.brownout.t.length ? volts : logs.find((log) => log.brownout.t.length > 0);
     if (volts === undefined) {
-      skipped.push({ group: "power", what: "Battery voltage", why: "Neither log records a usable voltage" });
+      skipped.push({ group: "power", what: "Battery voltage", why: notRecorded(run, "a usable voltage") });
     }
 
     if (flag === undefined) {
-      skipped.push({ group: "power", what: "Brownouts", why: "Neither log records a usable brownout flag" });
+      skipped.push({ group: "power", what: "Brownouts", why: notRecorded(run, "a usable brownout flag") });
     }
 
     const main = volts ?? flag;
@@ -99,9 +100,19 @@ function dipFindings(key: string, data: Data, flag: Data | undefined, { battery 
   if (sec > 0) title += sec < 0.05 ? " for less than 0.1 s" : ` for ${sec.toFixed(1)} s`;
 
   const detail = brownouts > 0 ? [`The brownout flag came on in ${brownouts} of ${dips.length}`] : [];
-  const evidence: Evidence[] = [{ label: "Battery", unit: "V", series: data.volts, limit: battery.warnV }];
-  if (data.source === "robot") {
-    const top = drawingMost(data.from, worst.lowest?.t ?? worst.start);
+  const evidence: Evidence[] = [
+    {
+      label: "Battery",
+      unit: "V",
+      series: data.volts,
+      limit: battery.warnV,
+      ...(severe.length > 0 && { seriousLimit: battery.seriousV }),
+    },
+  ];
+  // The other log can flag a brownout after this one ended, when nothing is known about the motors.
+  const moment = worst.lowest?.t ?? worst.start;
+  if (data.source === "robot" && moment <= data.from.log.end) {
+    const top = drawingMost(data.from, moment);
     if (top.length > 0) {
       detail.push(`Drawing most: ${top.map(({ name, amps }) => `${name} ${Math.round(amps)} A`).join(", ")}`);
       evidence.push(...top.map(({ name, series }) => ({ label: name, unit: "A", series })));

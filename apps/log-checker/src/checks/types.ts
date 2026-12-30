@@ -10,9 +10,15 @@ export interface Evidence {
   label: string;
   unit: string;
   series: Series<number>;
+  /** When each value stops counting. Without it a value holds until the next one. */
+  until?: number[];
   limit?: number;
+  /** Given when the finding is serious, to show both lines that were crossed. */
+  seriousLimit?: number;
   /** The values are 1 for yes and 0 for no. */
   yesNo?: true;
+  /** There were too many values for a graph, so some were left out. */
+  thinned?: true;
 }
 
 export interface Finding {
@@ -27,6 +33,8 @@ export interface Finding {
   at: Interval | null;
   /** How many times it happened. */
   count: number;
+  /** Says what was counted, where "5 times, worst one shown" would be wrong. */
+  countText?: string;
   evidence: Evidence[];
 }
 

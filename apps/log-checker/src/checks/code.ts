@@ -4,6 +4,7 @@ import type { Run, Source } from "../run/load.ts";
 import type { Interval } from "../run/phases.ts";
 import { countedDrops, HAS_TCP } from "./connection.ts";
 import { format } from "./format.ts";
+import { notRecorded } from "./reasons.ts";
 import { flags, numbers, spans, without } from "./spans.ts";
 import type { Check, CheckResult, Finding, Skipped } from "./types.ts";
 
@@ -231,7 +232,8 @@ function merge(periods: Shown[]): Shown[] {
 export const consoleCheck: Check = {
   id: "console",
   group: "code",
-  run({ robot, ds }: Run, { linkSec }: Limits): CheckResult {
+  run(run: Run, { linkSec }: Limits): CheckResult {
+    const { robot, ds } = run;
     const skipped: Skipped[] = [];
     let source: Finding["source"] = "ds";
     let messages: Message[];
@@ -249,7 +251,7 @@ export const consoleCheck: Check = {
     } else {
       return {
         findings: [],
-        skipped: [{ group: "code", what: "Console errors", why: "Neither log has console messages" }],
+        skipped: [{ group: "code", what: "Console errors", why: notRecorded(run, "console messages") }],
       };
     }
 

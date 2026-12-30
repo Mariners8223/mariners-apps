@@ -2,6 +2,7 @@ import type { Limits } from "../limits.ts";
 import type { Series } from "../model.ts";
 import type { Run, Source } from "../run/load.ts";
 import type { Interval, Phase } from "../run/phases.ts";
+import { notRecorded } from "./reasons.ts";
 import { flags, numbers, spans } from "./spans.ts";
 import type { Check, Finding, Skipped } from "./types.ts";
 
@@ -34,11 +35,12 @@ export const canCheck: Check = {
       robot === null ? [] : robotPorts.flatMap((port) => portSeries(robot, port, "Utilization")).filter(hasValues);
     const [source, from, usage] =
       robotUsage.length > 0 ? (["robot", robot, robotUsage] as const) : (["ds", ds, dsUsage(ds).filter(hasValues)] as const);
-    if (usage.length === 0) skipped.push({ group: "can", what: "CAN usage", why: "Neither log records it" });
+    if (usage.length === 0) skipped.push({ group: "can", what: "CAN usage", why: notRecorded(run, "it") });
     const records = (port: string) =>
       ["RX/Errors", "TX/Errors", "InterfaceUp"].some((field) => robot?.find(`SystemStats/Network/CAN${port}/${field}`));
     if (!robotPorts.some(records) && faults.length === 0) {
-      skipped.push({ group: "can", what: "CAN errors", why: "Needs an AdvantageKit log that records them" });
+      const why = robot === null ? "Needs an AdvantageKit log" : "The robot log does not record them";
+      skipped.push({ group: "can", what: "CAN errors", why });
     }
 
     if (from?.phases) {
@@ -112,7 +114,15 @@ function usageFindings(
       detail: [`Above ${can.warnPct}% for ${total(high).toFixed(1)} s in total`],
       at: { start: worst.start, end: worst.end },
       count: high.length,
-      evidence: [{ label: `CAN port ${port} usage`, unit: "%", series, limit: can.warnPct }],
+      evidence: [
+        {
+          label: `CAN port ${port} usage`,
+          unit: "%",
+          series,
+          limit: can.warnPct,
+          ...(severe.length > 0 && { seriousLimit: can.seriousPct }),
+        },
+      ],
     },
   ];
 }
@@ -136,6 +146,8 @@ function increases({ t, v }: Series<number>, within: Interval[]): { t: number; b
 
 function rising(key: string, what: string, rises: { t: number; by: number }[], evidence: Finding["evidence"]): Finding {
   const worst = rises.reduce((a, b) => (b.by > a.by ? b : a));
+  // Both directions of a port often count the same moment.
+  const count = new Set(rises.map(({ t }) => t)).size;
   return {
     key,
     group: "can",
@@ -144,8 +156,9 @@ function rising(key: string, what: string, rises: { t: number; by: number }[], e
     title: `${what} went up by ${rises.reduce((sum, { by }) => sum + by, 0)}`,
     detail: [],
     at: { start: worst.t, end: worst.t },
-    // Both directions of a port often count the same moment.
-    count: new Set(rises.map(({ t }) => t)).size,
+    count,
+    // The title has the sum of all jumps, not the size of the one shown.
+    countText: `It went up ${count} times. The biggest jump, by ${worst.by}, is shown`,
     evidence,
   };
 }

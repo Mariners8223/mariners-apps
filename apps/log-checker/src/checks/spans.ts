@@ -60,6 +60,18 @@ export function spans(
   return out.filter(({ start, end }) => end - start >= minSec - EPSILON);
 }
 
+/** About how long one step of a whole-match graph is, in seconds. Only for showing: no check uses it. */
+export const STRETCH_SEC = 5;
+
+/** `within` cut into equal parts of about STRETCH_SEC. None reaches outside, so no part is a tiny rest. */
+export function stretches(within: Interval[]): Interval[] {
+  return within.flatMap(({ start, end }) => {
+    const parts = Math.max(1, Math.round((end - start) / STRETCH_SEC));
+    const edge = (i: number) => (i === parts ? end : start + ((end - start) * i) / parts);
+    return Array.from({ length: parts }, (_, i) => ({ start: edge(i), end: edge(i + 1) }));
+  });
+}
+
 /** `periods` without the `holes`. What is cut down to nothing is dropped. Both must be in order. */
 export function without(periods: Interval[], holes: Interval[]): Interval[] {
   return periods.flatMap((period) => {

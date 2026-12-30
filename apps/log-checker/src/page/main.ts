@@ -2,7 +2,7 @@ import licences from "../../THIRD-PARTY.md?raw";
 import type { FileStatus, InputFile } from "../run/load.ts";
 import type { Reply } from "../worker.ts";
 import CheckWorker from "../worker.ts?worker&inline";
-import { countsText, renderFiles, renderProblem, renderReport } from "./render.ts";
+import { countsText, renderFiles, renderProblem, renderReport, resetFilters } from "./render.ts";
 import "./style.css";
 
 interface Dropped {
@@ -113,6 +113,7 @@ function startOver() {
   stopWorker();
   dropped = [];
   checked = [];
+  resetFilters();
   busy(false);
   for (const id of ["problem", "report", "loaded"]) get(id).hidden = true;
   for (const id of ["problem", "report", "files"]) get(id).replaceChildren();
