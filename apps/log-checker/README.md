@@ -7,7 +7,7 @@ A web page that looks through your robot's logs and lists anything odd, worst fi
 1. Get the file `log-checker.html`. It is in this folder. That one file is the whole app.
 2. Double-click it. It opens in your web browser.
 3. Drag your log files onto the page. You can also press **Choose files**.
-4. Read the list. Click an item to see its graph.
+4. Read the list. Click an item to see more, and a graph if it has one.
 5. Press **Start over** before you check a different run.
 
 Drop the logs from **one run** together: one robot log and one Driver Station log. Either one also works alone, but then fewer things can be checked.
@@ -36,6 +36,8 @@ If the robot log misses part of the match, because the robot lost power or its c
 "Happened within 2 s of" means two things happened close together. It does not mean one caused the other.
 
 ## Work on it
+
+How the code fits together, and the rules that are easy to break, are in [AGENTS.md](AGENTS.md). It is written for AI agents, but it is just as useful for people.
 
 You need [Node.js](https://nodejs.org) 22.18 or newer. Start in the top folder of the repository.
 
@@ -143,4 +145,4 @@ Every number the checks compare against is in `src/limits.ts`. For example, `bat
 
 Parts of this app come from other projects. Their licences are in [THIRD-PARTY.md](THIRD-PARTY.md). If you copy more code in, add its licence there.
 
-The plan behind the app is in [the design document](docs/2026-12-29-log-checker-design.md).
+What each check does and why is in [the design document](docs/2026-12-29-log-checker-design.md). Other decisions and the known issues are in [docs/decisions.md](docs/decisions.md).

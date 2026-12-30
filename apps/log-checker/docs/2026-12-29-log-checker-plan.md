@@ -1,6 +1,6 @@
 # Log Checker Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **Finished. Do not carry this plan out again.** All ten tasks were completed on 2026-12-30. It is kept as history, and parts of it are outdated: several rules, limits and signatures changed while building and in the final review. For what the app does now, read [the design](2026-12-29-log-checker-design.md) and [the decisions](decisions.md). To work on the code, start with [AGENTS.md](../AGENTS.md).
 
 **Goal:** One offline HTML page that takes an AdvantageKit log and a Driver Station log from the same run and lists anything odd, worst first.
 
@@ -60,8 +60,8 @@ export class WpilogWriter {
 
 `canonicalName` removes a leading `NT:/AdvantageKit/` or `/`, and keeps `DS:/...` as it is. A field of type `struct:X[]` is also stored as a number series of its byte length under `<name>#bytes`.
 
-- [ ] **Step 1:** Set up the project (`"type": "module"`, scripts `test` = `vitest run`, `build` = `tsc --noEmit && vite build`). Ignore `node_modules/` and `dist/`.
-- [ ] **Step 2: Write the failing tests**
+- [x] **Step 1:** Set up the project (`"type": "module"`, scripts `test` = `vitest run`, `build` = `tsc --noEmit && vite build`). Ignore `node_modules/` and `dist/`.
+- [x] **Step 2: Write the failing tests**
 
 ```ts
 test("canonical names", () => {
@@ -77,9 +77,9 @@ test("rejects other files", () => expect(() => readWpilog(new Uint8Array(20))).t
 test("sorts records that are out of time order", /* t 2 then 1 -> t [1,2] */);
 ```
 
-- [ ] **Step 3:** Run `npm test`. Expected: FAIL, modules missing.
-- [ ] **Step 4:** Implement. Header: `WPILOG`, version `0x0100` little-endian, uint32 extra length. Record: bitfield (`id len-1` bits 0-1, `size len-1` bits 2-3, `time len-1` bits 4-6), then id, size, time in microseconds. Entry 0 holds control records (0 start, 1 finish, 2 metadata). One name can be started more than once: append to the same series.
-- [ ] **Step 5:** Run `npm test`. Expected: PASS. Commit `Add WPILOG reader`.
+- [x] **Step 3:** Run `npm test`. Expected: FAIL, modules missing.
+- [x] **Step 4:** Implement. Header: `WPILOG`, version `0x0100` little-endian, uint32 extra length. Record: bitfield (`id len-1` bits 0-1, `size len-1` bits 2-3, `time len-1` bits 4-6), then id, size, time in microseconds. Entry 0 holds control records (0 start, 1 finish, 2 metadata). One name can be started more than once: append to the same series.
+- [x] **Step 5:** Run `npm test`. Expected: PASS. Commit `Add WPILOG reader`.
 
 ### Task 2: Compressed logs and structured fields
 
@@ -96,7 +96,7 @@ export class StructSchemas { add(name: string, schema: string): void; decode(typ
 
 `readWpilog` loads all schemas first (`proto:FileDescriptorProto` and `structschema` fields), then writes each decoded value as `<field>/<path>`. A type it cannot decode goes in `undecoded`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```ts
 test("unpacks xz", /* xz made with the xz command, stored as a small fixture in tests/fixtures */);
@@ -114,9 +114,9 @@ test("struct bit fields and nesting", /* "bool brownout:1; bool watchdog:1; doub
 test("unknown schema is recorded", () => expect(log.undecoded.has("X")).toBe(true));
 ```
 
-- [ ] **Step 2:** Run `npm test`. Expected: FAIL.
-- [ ] **Step 3:** Implement. Write the protobuf reader by hand (varint, 64-bit, length-delimited, 32-bit, packed repeats, enums as numbers): the usual library builds code at run time, which the page's security rules block. Control word bits: 0 enabled, 1-2 mode (`Unknown`, `Autonomous`, `Teleoperated`, `Utility`), 3 eStop, 4 fmsConnected. In `unpackXz`, keep the chunks received before an error.
-- [ ] **Step 4:** Run `npm test`. Expected: PASS. Commit `Read compressed and structured logs`.
+- [x] **Step 2:** Run `npm test`. Expected: FAIL.
+- [x] **Step 3:** Implement. Write the protobuf reader by hand (varint, 64-bit, length-delimited, 32-bit, packed repeats, enums as numbers): the usual library builds code at run time, which the page's security rules block. Control word bits: 0 enabled, 1-2 mode (`Unknown`, `Autonomous`, `Teleoperated`, `Utility`), 3 eStop, 4 fmsConnected. In `unpackXz`, keep the chunks received before an error.
+- [x] **Step 4:** Run `npm test`. Expected: PASS. Commit `Read compressed and structured logs`.
 
 ### Task 3: Older Driver Station logs
 
@@ -131,16 +131,16 @@ export function readDsevents(data: Uint8Array): { t: number; text: string }[]; /
 
 Fields: `DSLog/BatteryVoltage` (V), `DSLog/TripTimeMS`, `DSLog/PacketLoss` (0-1), `DSLog/CANUtilization` (percent), `DSLog/CPUUtilization` (percent), `DSLog/Brownout`, `DSLog/Enabled`, `DSLog/Teleop`, `DSLog/Currents` (number[]). Times start at 0, 0.02 s per record.
 
-- [ ] **Step 1:** Write the failing tests: known bytes for one record give the values below; a REV (type 33, 24 channels), CTRE (type 25, 16 channels) and no-board record each advance to the right next record; a battery above 20 V keeps the previous value; a version other than 4 throws `unsupported Driver Station log version`; a cut-off file sets `truncated`; event text loses `<TagVersion>`, `<time>`, `<count>`, `<flags>`, `<Code>`, `<location>` and `<stack>` parts and keeps the message.
+- [x] **Step 1:** Write the failing tests: known bytes for one record give the values below; a REV (type 33, 24 channels), CTRE (type 25, 16 channels) and no-board record each advance to the right next record; a battery above 20 V keeps the previous value; a version other than 4 throws `unsupported Driver Station log version`; a cut-off file sets `truncated`; event text loses `<TagVersion>`, `<time>`, `<count>`, `<flags>`, `<Code>`, `<location>` and `<stack>` parts and keeps the message.
 
 ```ts
 // bytes 14 02 0C 80 50 7F 64 00 00 00 + no board
 expect(at0).toMatchObject({ TripTimeMS: 10, PacketLoss: 0.08, BatteryVoltage: 12.5, CPUUtilization: 40, CANUtilization: 50, Brownout: true, Enabled: true });
 ```
 
-- [ ] **Step 2:** Run `npm test`. Expected: FAIL.
-- [ ] **Step 3:** Port the layout from AdvantageScope's `DSLogReader.ts`, `DSEventsReader.ts` and `DSUtil.ts`, big-endian. Mask bits are active-low: brownout is bit 7 clear, DS disabled is bit 3 clear, DS teleop is bit 5 clear. Put AdvantageScope's notice in `THIRD-PARTY.md`.
-- [ ] **Step 4:** Run `npm test`. Expected: PASS. Commit `Read older Driver Station logs`.
+- [x] **Step 2:** Run `npm test`. Expected: FAIL.
+- [x] **Step 3:** Port the layout from AdvantageScope's `DSLogReader.ts`, `DSEventsReader.ts` and `DSUtil.ts`, big-endian. Mask bits are active-low: brownout is bit 7 clear, DS disabled is bit 3 clear, DS teleop is bit 5 clear. Put AdvantageScope's notice in `THIRD-PARTY.md`.
+- [x] **Step 4:** Run `npm test`. Expected: PASS. Commit `Read older Driver Station logs`.
 
 ### Task 4: Build one run from the dropped files
 
@@ -173,7 +173,7 @@ export function phaseLabel(phases: Phase[], t: number): string;          // "Tel
 export function robotRun(build: (w: WpilogWriter) => void, enabled?: Phase[]): Promise<Run>; // default: teleop 10-60 s
 ```
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```ts
 test("tells logs apart by content", /* file with DS:/Dscomm/ fields -> ds, with DriverStation/Enabled -> robot, whatever the file name */);
@@ -188,9 +188,9 @@ test("bad file", () => expect(files[0]).toEqual({ name:"photo.jpg", ok:false, me
 test("dsevents without dslog still loads its messages", ...);
 ```
 
-- [ ] **Step 2:** Run `npm test`. Expected: FAIL.
-- [ ] **Step 3:** Implement. For `alignOffset`, list each log's enable, disable and mode-change moments. Every pair of the same kind and mode gives a candidate offset. A candidate's score is how many moments of the shorter list then match within 0.5 s. Accept the best if it matches at least one moment that ends a phase, matches at least half of the shorter list, and no candidate more than 1 s away scores the same. The result is the median difference. A phase cut by the start or end of its log has no moment on that side. NI events use the `.dslog` start time to become run times.
-- [ ] **Step 4:** Run `npm test`. Expected: PASS. Commit `Load and line up both logs`.
+- [x] **Step 2:** Run `npm test`. Expected: FAIL.
+- [x] **Step 3:** Implement. For `alignOffset`, list each log's enable, disable and mode-change moments. Every pair of the same kind and mode gives a candidate offset. A candidate's score is how many moments of the shorter list then match within 0.5 s. Accept the best if it matches at least one moment that ends a phase, matches at least half of the shorter list, and no candidate more than 1 s away scores the same. The result is the median difference. A phase cut by the start or end of its log has no moment on that side. NI events use the `.dslog` start time to become run times.
+- [x] **Step 4:** Run `npm test`. Expected: PASS. Commit `Load and line up both logs`.
 
 ### Task 5: Check framework, CAN and battery
 
@@ -231,7 +231,7 @@ export const limits = {
 export type Limits = typeof limits;
 ```
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```ts
 test("CAN 75% for 1 s warns", () => expect(f).toMatchObject([{ key:"can.usage.0", severity:"warning", title:"CAN port 0 usage reached 75%" }]));
@@ -245,9 +245,9 @@ test("many dips become one item", () => expect(f).toMatchObject([{ count: 5 }]))
 test("12.1 V before first enable warns"); test("NaN and infinite values are skipped");
 ```
 
-- [ ] **Step 2:** Run `npm test`. Expected: FAIL.
-- [ ] **Step 3:** Implement. Field names are in the spec's checks table. AdvantageKit CAN fields are `SystemStats/Network/CAN<n>/Utilization`, `.../InterfaceUp`, `.../RX/Errors` and `.../TX/Errors`; ports with no traffic are ignored. Old names: `SystemStats/BrownedOut`. Resting voltage is the median of the last 5 s before the first enable. Dip evidence includes battery voltage and the listed motors' current.
-- [ ] **Step 4:** Run `npm test`. Expected: PASS. Commit `Check CAN usage and battery`.
+- [x] **Step 2:** Run `npm test`. Expected: FAIL.
+- [x] **Step 3:** Implement. Field names are in the spec's checks table. AdvantageKit CAN fields are `SystemStats/Network/CAN<n>/Utilization`, `.../InterfaceUp`, `.../RX/Errors` and `.../TX/Errors`; ports with no traffic are ignored. Old names: `SystemStats/BrownedOut`. Resting voltage is the median of the last 5 s before the first enable. Dip evidence includes battery voltage and the listed motors' current.
+- [x] **Step 4:** Run `npm test`. Expected: PASS. Commit `Check CAN usage and battery`.
 
 ### Task 6: Vision and motors
 
@@ -262,7 +262,7 @@ export function partnerGroup(name: string): string;     // drops front/back/rear
 
 Keys: `vision.disconnect.<camera>`, `vision.rejected.<camera>`, `motor.total`, `motor.partner.<name>`, `motor.hot.<name>`, `motor.frozen.<name>`, `motor.fault.<name>`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```ts
 test("0.5 s camera drop warns, 3 s is serious"); test("never connected is serious"); test("drop while disabled is ignored");
@@ -281,9 +281,9 @@ test("CurrentFaults changing from kOk to kCANDisconnected warns");
 test("missing disconnect data and power board are listed as skipped");
 ```
 
-- [ ] **Step 2:** Run `npm test`. Expected: FAIL.
-- [ ] **Step 3:** Implement. Counts come from `RealOutputs/Vision/<camera>/Accepted Poses#bytes` and `Rejected Poses#bytes` divided by 56 (a Pose3d). For each rejected write, take the `Rejected Reason` list in force at that time. A motor is frozen when none of `CurrentDraw`, `CurrentOutput`, `VoltageInput`, `VoltageOutput`, `Temperature` or `DutyCycle` has a new record for `frozenSec` while another motor does; position and velocity are left out because they can come from a separate encoder. Empty, `kOk` and `Ok` are not faults. Titles use the last part of the motor name.
-- [ ] **Step 4:** Run `npm test`. Expected: PASS. Commit `Check vision and motors`.
+- [x] **Step 2:** Run `npm test`. Expected: FAIL.
+- [x] **Step 3:** Implement. Counts come from `RealOutputs/Vision/<camera>/Accepted Poses#bytes` and `Rejected Poses#bytes` divided by 56 (a Pose3d). For each rejected write, take the `Rejected Reason` list in force at that time. A motor is frozen when none of `CurrentDraw`, `CurrentOutput`, `VoltageInput`, `VoltageOutput`, `Temperature` or `DutyCycle` has a new record for `frozenSec` while another motor does; position and velocity are left out because they can come from a separate encoder. Empty, `kOk` and `Ok` are not faults. Titles use the last part of the motor name.
+- [x] **Step 4:** Run `npm test`. Expected: PASS. Commit `Check vision and motors`.
 
 ### Task 7: Connection, robot code and swerve encoders
 
@@ -291,7 +291,7 @@ test("missing disconnect data and power board are listed as skipped");
 
 **Interfaces — produces:** `connectionCheck`, `codeCheck`, `loopsCheck`, `alertsCheck`, `consoleCheck`, `swerveCheck`, all `Check`. Keys: `connection.lost`, `connection.delay`, `connection.loss`, `code.crash`, `code.loops`, `alert.<text>`, `console.<text>`, `swerve.magnet.<module>`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```ts
 test("lost connection", () => expect(f[0]).toMatchObject({ severity:"serious", title:"Lost connection to the robot for 2.1 s" }));
@@ -305,9 +305,9 @@ test("identical console errors", () => expect(f[0]).toMatchObject({ severity:"wa
 test("magnet orange warns, red is serious, green is fine"); test("accepts MagentHleath and MagnetHealth");
 ```
 
-- [ ] **Step 2:** Run `npm test`. Expected: FAIL.
-- [ ] **Step 3:** Implement. Connection: 2027 `DS:/Dscomm/Status/Connection/HasTcpConn` and `Status/Timing/PacketTime`; NI loss of 99% or more for 0.5 s is a lost connection. Code: `DS:/Dscomm/Console/ProgramCrashInfo/.../Details`, `Status/Robot/HasUserCodeReady`, NI event text containing `Robot program` and `quit` or `Unhandled exception`. Alerts: string lists `errors` and `warnings` under `RealOutputs/Alerts` and `RealOutputs/AlertGroups/<group>`, counted over the whole log. Console: `ErrorInfo` where `IsError` is true, NI events starting `ERROR`, or `RealOutputs/Console` lines containing `Error at` or `Exception` when there is no DS log. Numbers in the text are ignored when deciding if two messages are identical. Loop share uses `RealOutputs/LoggedRobot/FullCycleMS` and `RealOutputs/LoggedOpModeRobot/FullCycleMS`. Magnet text is `Magnet_Orange`, `Magnet_Red` or `Magnet_Invalid`.
-- [ ] **Step 4:** Run `npm test`. Expected: PASS. Commit `Check connection, robot code and encoders`.
+- [x] **Step 2:** Run `npm test`. Expected: FAIL.
+- [x] **Step 3:** Implement. Connection: 2027 `DS:/Dscomm/Status/Connection/HasTcpConn` and `Status/Timing/PacketTime`; NI loss of 99% or more for 0.5 s is a lost connection. Code: `DS:/Dscomm/Console/ProgramCrashInfo/.../Details`, `Status/Robot/HasUserCodeReady`, NI event text containing `Robot program` and `quit` or `Unhandled exception`. Alerts: string lists `errors` and `warnings` under `RealOutputs/Alerts` and `RealOutputs/AlertGroups/<group>`, counted over the whole log. Console: `ErrorInfo` where `IsError` is true, NI events starting `ERROR`, or `RealOutputs/Console` lines containing `Error at` or `Exception` when there is no DS log. Numbers in the text are ignored when deciding if two messages are identical. Loop share uses `RealOutputs/LoggedRobot/FullCycleMS` and `RealOutputs/LoggedOpModeRobot/FullCycleMS`. Magnet text is `Magnet_Orange`, `Magnet_Red` or `Magnet_Invalid`.
+- [x] **Step 4:** Run `npm test`. Expected: PASS. Commit `Check connection, robot code and encoders`.
 
 ### Task 8: Build the report
 
@@ -322,7 +322,7 @@ export interface Report { items: ReportItem[]; skipped: Skipped[]; messages: str
 export function buildReport(run: Run, checks?: Check[], limits?: Limits): Report;
 ```
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```ts
 test("serious first, then warning, then note; by time inside each");
@@ -339,9 +339,9 @@ test("cut-off log", () => expect(r.messages).toContain("The robot log is cut off
 test("clocks not aligned", () => expect(r.messages).toContain("Couldn't line up the two logs' clocks, so nothing is linked between them."));
 ```
 
-- [ ] **Step 2:** Run `npm test`. Expected: FAIL.
-- [ ] **Step 3:** Implement. `when` is `phaseLabel` of the start, or `Whole match`. Cut evidence to 5 s either side of the item (all of it for whole-match items) and at most 2000 points, keeping each slice's lowest and highest value so dips stay visible.
-- [ ] **Step 4:** Run `npm test`. Expected: PASS. Commit `Build the sorted report`.
+- [x] **Step 2:** Run `npm test`. Expected: FAIL.
+- [x] **Step 3:** Implement. `when` is `phaseLabel` of the start, or `Whole match`. Cut evidence to 5 s either side of the item (all of it for whole-match items) and at most 2000 points, keeping each slice's lowest and highest value so dips stay visible.
+- [x] **Step 4:** Run `npm test`. Expected: PASS. Commit `Build the sorted report`.
 
 ### Task 9: The page
 
@@ -351,7 +351,7 @@ test("clocks not aligned", () => expect(r.messages).toContain("Couldn't line up 
 
 Worker messages: in `{ files: InputFile[] }`, out `{ report: Report, files: FileStatus[] }` or `{ error: string }`.
 
-- [ ] **Step 1: Write the failing page test.** Playwright opens the built file through `file://` with the network blocked, using `CHROMIUM_PATH` when set. It checks:
+- [x] **Step 1: Write the failing page test.** Playwright opens the built file through `file://` with the network blocked, using `CHROMIUM_PATH` when set. It checks:
 
 ```ts
 // 1. drop a made-up robot + DS pair: a "Battery dipped" item is first, marked Serious, and both files show OK
@@ -364,16 +364,16 @@ Worker messages: in `{ files: InputFile[] }`, out `{ report: Report, files: File
 // 8. at 390 px wide there is no sideways scrolling
 ```
 
-- [ ] **Step 2:** Run `npm run build && npm run test:page`. Expected: FAIL.
-- [ ] **Step 3:** Implement. Load the `dataviz` skill before writing `graph.ts`. Use the layout from the spec: drop area and file button, file status, counts, filters, items as `<details>`, then "Could not check". Files dropped later are added to the ones already there. Inline the worker (`?worker&inline`). Put log text on the page only through `textContent`. Add this security rule to `index.html`, and loosen it only if the unpacker needs it: `default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' blob:; worker-src blob: data:; style-src 'unsafe-inline'; connect-src data:`.
-- [ ] **Step 4:** Run both commands again. Expected: PASS. Look at screenshots of the page at 1280 px and 390 px, in light and dark. Commit `Add the page`, with `log-checker.html`.
+- [x] **Step 2:** Run `npm run build && npm run test:page`. Expected: FAIL.
+- [x] **Step 3:** Implement. Load the `dataviz` skill before writing `graph.ts`. Use the layout from the spec: drop area and file button, file status, counts, filters, items as `<details>`, then "Could not check". Files dropped later are added to the ones already there. Inline the worker (`?worker&inline`). Put log text on the page only through `textContent`. Add this security rule to `index.html`, and loosen it only if the unpacker needs it: `default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' blob:; worker-src blob: data:; style-src 'unsafe-inline'; connect-src data:`.
+- [x] **Step 4:** Run both commands again. Expected: PASS. Look at screenshots of the page at 1280 px and 390 px, in light and dark. Commit `Add the page`, with `log-checker.html`.
 
 ### Task 10: Try real logs, tune and document
 
 **Files:** Create `scripts/check-logs.ts`, `README.md`. Modify root `README.md`, `src/limits.ts` if needed.
 
-- [ ] **Step 1:** Write `npm run check-logs -- <files or folder>`, which prints each log's report as text using `loadRun` and `buildReport`.
-- [ ] **Step 2:** Run it on `PID Check/` and `SysID Checks/` from the BaseRobotSystemCore repo, branch `Systemcore`. Expected battery dips: the "Shooter Robot B" logs give serious (6.79 V), serious (6.66 V) and warning (7.67 V); the seven "SysID Checks/RobotA" logs give none.
-- [ ] **Step 3:** Read every finding in those reports against the raw values. For each false alarm, fix the check with a new failing test first. Report any changed limit to the team.
-- [ ] **Step 4:** Write `README.md`: how to use the page, how to install, build and test, how to change a limit, how to add a check, and that it has not yet been tried with a real 2027 robot or Driver Station log. Add the root row: `log-checker | Finds odd things in AdvantageKit and Driver Station logs | log-checker`.
-- [ ] **Step 5:** Run `npm test && npm run build && npm run test:page`. Expected: PASS, and `git status` shows `log-checker.html` matches the source. Commit `Document the log checker`.
+- [x] **Step 1:** Write `npm run check-logs -- <files or folder>`, which prints each log's report as text using `loadRun` and `buildReport`.
+- [x] **Step 2:** Run it on `PID Check/` and `SysID Checks/` from the BaseRobotSystemCore repo, branch `Systemcore`. Expected battery dips: the "Shooter Robot B" logs give serious (6.79 V), serious (6.66 V) and warning (7.67 V); the seven "SysID Checks/RobotA" logs give none.
+- [x] **Step 3:** Read every finding in those reports against the raw values. For each false alarm, fix the check with a new failing test first. Report any changed limit to the team.
+- [x] **Step 4:** Write `README.md`: how to use the page, how to install, build and test, how to change a limit, how to add a check, and that it has not yet been tried with a real 2027 robot or Driver Station log. Add the root row: `log-checker | Finds odd things in AdvantageKit and Driver Station logs | log-checker`.
+- [x] **Step 5:** Run `npm test && npm run build && npm run test:page`. Expected: PASS, and `git status` shows `log-checker.html` matches the source. Commit `Document the log checker`.
