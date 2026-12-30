@@ -4,12 +4,12 @@ import type { FileStatus } from "../run/load.ts";
 import { el } from "./element.ts";
 import { graphs } from "./graph.ts";
 
-const SEVERITIES: Record<Severity, { name: string; count: (n: number) => string }> = {
+export const SEVERITIES: Record<Severity, { name: string; count: (n: number) => string }> = {
   serious: { name: "Serious", count: (n) => `${n} serious` },
   warning: { name: "Warning", count: (n) => `${n} ${n === 1 ? "warning" : "warnings"}` },
   note: { name: "Note", count: (n) => `${n} ${n === 1 ? "note" : "notes"}` },
 };
-const GROUPS: Record<Group, string> = {
+export const GROUPS: Record<Group, string> = {
   can: "CAN",
   vision: "Vision",
   power: "Power",
@@ -17,7 +17,7 @@ const GROUPS: Record<Group, string> = {
   code: "Code",
   drive: "Drive",
 };
-const LOG_NAMES = { robot: "Robot log", ds: "Driver Station log" };
+export const LOG_NAMES = { robot: "Robot log", ds: "Driver Station log" };
 /** A longer line than this goes in the opened item, not in the list. */
 const SHORT_CHARS = 120;
 
@@ -264,7 +264,7 @@ function splitDetail(detail: string[]): { short: string[]; long: string[] } {
 }
 
 /** The title is about one case of several, which a bare number would hide. */
-function howOften({ at, count, countText, key }: ReportItem): string {
+export function howOften({ at, count, countText, key }: ReportItem): string {
   if (countText !== undefined) return countText;
   if (at === null) return `${count} times in the whole match`;
   // Messages have no worst one, and a crash is shown at its first message.

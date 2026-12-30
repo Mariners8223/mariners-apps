@@ -5,6 +5,7 @@
   "scripts": {
     "test": "vitest run --exclude \"tests/page/**\"",
     "test:page": "vitest run tests/page",
+    "check-logs": "node scripts/check-logs.ts",
     "build": "tsc --noEmit && vite build && node -e \"require('node:fs').copyFileSync('dist/index.html', 'log-checker.html')\""
   },
   "devDependencies": {
