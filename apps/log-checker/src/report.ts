@@ -97,7 +97,8 @@ function foldConsole(findings: Finding[]): Finding[] {
   const rest = findings.filter((finding) => {
     if (!finding.key.startsWith("console.")) return true;
     const alert = alerts.get(finding.key.slice("console.".length).replace(RAISED_AT, "").trim());
-    if (alert === undefined) return true;
+    // An alert that was over before the first enable is only a note, and must not hide errors during the match.
+    if (alert === undefined || RANK[finding.severity] < RANK[alert.severity]) return true;
     times.set(alert, (times.get(alert) ?? 0) + finding.count);
     return false;
   });

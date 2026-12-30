@@ -205,6 +205,35 @@ describe("one problem, one item", () => {
     expect(items).toHaveLength(2);
   });
 
+  test("a console error during the match is not folded into an alert that was gone before the enable", async () => {
+    // The motor code prints the text with every failure, and clears the alert at the next success.
+    const text = "Error setting current limits for Front Left motor";
+    const run = await robotRun((w) => {
+      w.put("/RealOutputs/Alerts/errors", "string[]", 0.02, [text]);
+      w.put("/RealOutputs/Alerts/errors", "string[]", 1, []);
+      for (const t of [0.02, 60, 80, 100]) {
+        w.put("/RealOutputs/Console", "string", t, `Error at frc.Motor.report(Motor.java:3): ${text}`);
+      }
+    }, [{ start: 10, end: 120, mode: "teleop" }]);
+    const { items } = buildReport(run);
+    expect(items).toMatchObject([
+      { severity: "warning", title: `Console error: ${text}`, count: 4, at: at(60) },
+      { severity: "note", title: `Alert: ${text}`, detail: ["It was gone before the robot was first enabled"] },
+    ]);
+    expect(items).toHaveLength(2);
+  });
+
+  test("a console error and an alert that both came only before the enable are one note", async () => {
+    const run = await robotRun((w) => {
+      w.put("/RealOutputs/Alerts/errors", "string[]", 0.02, ["Gyro failed"]);
+      w.put("/RealOutputs/Alerts/errors", "string[]", 1, []);
+      w.put("/RealOutputs/Console", "string", 0.02, "Error at frc.Gyro.report(Gyro.java:3): Gyro failed");
+    });
+    expect(buildReport(run).items).toMatchObject([
+      { severity: "note", detail: ["It was gone before the robot was first enabled", "Also in the console 1 time"] },
+    ]);
+  });
+
   test("an alert printed to the console appears once", async () => {
     const run = await bothRuns(
       robotLog((w) => w.put("/RealOutputs/Alerts/errors", "string[]", 20, ["Gyro 1 failed"])),
