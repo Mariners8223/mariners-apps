@@ -242,6 +242,27 @@ describe("slow loops", () => {
     expect((await loops(6)).findings[0].title).toBe("6% of loops took longer than 25 ms");
   });
 
+  test("without loop times, says how many overrun warnings the console has", async () => {
+    const run = await robotRun((w) => {
+      const console = "/RealOutputs/Console";
+      w.put(console, "string", 5, "CommandScheduler loop overrun\nCommandScheduler loop overrun");
+      w.put(console, "string", 20, "Warning at frc.Robot(Robot.java:1): Loop time of 0.02s overrun\n\tbuttons.run(): 0.1s");
+      w.put(console, "string", 30, "nothing wrong");
+    });
+    expect(loopsCheck.run(run, limits).skipped).toEqual([
+      {
+        group: "code",
+        what: "Slow loops",
+        why: "The robot log does not record loop times, but its console has 3 loop overrun warnings",
+      },
+    ]);
+  });
+
+  test("one overrun warning is not called warnings", async () => {
+    const run = await robotRun((w) => w.put("/RealOutputs/Console", "string", 20, "CommandScheduler loop overrun"));
+    expect(loopsCheck.run(run, limits).skipped[0].why).toMatch(/has 1 loop overrun warning$/);
+  });
+
   test("no loop times are listed as skipped", async () => {
     expect(loopsCheck.run(await robotRun(() => {}), limits).skipped).toMatchObject([{ what: "Slow loops" }]);
   });

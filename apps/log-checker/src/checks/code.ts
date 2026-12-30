@@ -19,6 +19,8 @@ const NI_ERROR = /^(error|error at)\b|exception/i;
 /** Lines of a stack trace that belong to the error above them. */
 const STACK_LINE = /^\s*(at\s|Caused by|\.\.\. \d+ more)/;
 const ROBOT_ERROR = /Error at|Exception/;
+/** The robot's loop timer and the command scheduler each warn in their own words. */
+const OVERRUN = /loop overrun|Loop time of \S+ overrun/g;
 /** Where an error was raised. Left out of titles so that what went wrong is what shows. */
 export const RAISED_AT = /^Error at [^\n]*?\):\s+/i;
 /** How much of a long text a title shows. */
@@ -114,7 +116,11 @@ export const loopsCheck: Check = {
     });
     if (robot === null) return skip("Needs an AdvantageKit log");
     const found = robot.find(...CYCLE);
-    if (!found) return skip("The robot log does not record loop times");
+    if (!found) {
+      const n = overrunWarnings(robot);
+      const hint = n === 0 ? "" : `, but its console has ${n} loop overrun ${n === 1 ? "warning" : "warnings"}`;
+      return skip(`The robot log does not record loop times${hint}`);
+    }
     const { phases } = robot;
     if (phases === null) return skip("The robot log does not say when the robot was enabled");
 
@@ -151,6 +157,10 @@ export const loopsCheck: Check = {
     return { findings: [finding], skipped: [] };
   },
 };
+
+function overrunWarnings(robot: Source): number {
+  return records(robot.find(ROBOT_CONSOLE)).reduce((n, { text }) => n + (text.match(OVERRUN)?.length ?? 0), 0);
+}
 
 interface Shown extends Interval {
   /** It was in a list of errors. */

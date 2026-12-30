@@ -181,3 +181,111 @@ describe("sources", () => {
     expect(result.skipped.map(({ what }) => what)).toEqual(["CAN usage", "CAN errors"]);
   });
 });
+
+/** How robot code logs CAN up to 2026: one bus, no port numbers. */
+const OLD = "/SystemStats/CANBus";
+
+describe("logs until 2026", () => {
+  const pct = (value: number) => (w: WpilogWriter) => {
+    w.put(`${OLD}/Utilization`, "float", 0, value > 1 ? 40 : 0.4);
+    w.put(`${OLD}/Utilization`, "float", 20, value);
+    w.put(`${OLD}/Utilization`, "float", 21, value > 1 ? 40 : 0.4);
+  };
+
+  test.each([0.75, 75])("usage logged as %s is 75%, with no port in the title", async (value) => {
+    const [finding] = check(await robotRun(pct(value))).findings;
+    expect(finding).toMatchObject({ severity: "warning", title: "CAN usage reached 75%", at: { start: 20, end: 21 } });
+    expect(finding.evidence[0]).toMatchObject({ label: "CAN usage", unit: "%", limit: 70 });
+    expect(Math.max(...finding.evidence[0].series.v)).toBeCloseTo(75);
+  });
+
+  test("usage of 95% is serious, and a full bus logged as 1 is 100%", async () => {
+    expect(check(await robotRun(pct(0.95))).findings).toMatchObject([{ severity: "serious" }]);
+    expect(check(await robotRun(pct(1))).findings).toMatchObject([{ title: "CAN usage reached 100%" }]);
+  });
+
+  test("the bus switching itself off is serious", async () => {
+    const run = await robotRun((w) => {
+      w.put(`${OLD}/OffCount`, "int64", 0, 0);
+      w.put(`${OLD}/OffCount`, "int64", 5, 1); // disabled, not counted
+      w.put(`${OLD}/OffCount`, "int64", 20, 3);
+    });
+    expect(check(run).findings).toMatchObject([
+      { key: "can.off", severity: "serious", title: "CAN bus off count went up by 2", count: 1, at: { start: 20, end: 20 } },
+    ]);
+  });
+
+  test("a full transmit buffer warns", async () => {
+    const run = await robotRun((w) => {
+      w.put(`${OLD}/TxFullCount`, "int64", 0, 0);
+      w.put(`${OLD}/TxFullCount`, "int64", 20, 4);
+    });
+    expect(check(run).findings).toMatchObject([
+      { key: "can.txFull", severity: "warning", title: "CAN transmit full count went up by 4" },
+    ]);
+  });
+
+  test("error counters that rise and fall below 96 say nothing", async () => {
+    const run = await robotRun((w) => {
+      for (const way of ["Receive", "Transmit"]) {
+        w.put(`${OLD}/${way}ErrorCount`, "int64", 0, 0);
+        w.put(`${OLD}/${way}ErrorCount`, "int64", 20, 95);
+        w.put(`${OLD}/${way}ErrorCount`, "int64", 21, 0);
+      }
+    });
+    expect(check(run)).toMatchObject({ findings: [], skipped: [{ what: "CAN usage" }] });
+  });
+
+  test("an error counter that reaches 96 while enabled warns, once for both directions", async () => {
+    const run = await robotRun((w) => {
+      w.put(`${OLD}/ReceiveErrorCount`, "int64", 0, 200);
+      w.put(`${OLD}/ReceiveErrorCount`, "int64", 5, 0); // the high value was all while disabled
+      w.put(`${OLD}/ReceiveErrorCount`, "int64", 20, 96);
+      w.put(`${OLD}/ReceiveErrorCount`, "int64", 22, 0);
+      w.put(`${OLD}/TransmitErrorCount`, "int64", 0, 0);
+      w.put(`${OLD}/TransmitErrorCount`, "int64", 21, 128);
+      w.put(`${OLD}/TransmitErrorCount`, "int64", 23, 0);
+      w.put(`${OLD}/TransmitErrorCount`, "int64", 40, 100);
+      w.put(`${OLD}/TransmitErrorCount`, "int64", 41, 0);
+    });
+    const [finding, ...others] = check(run).findings;
+    expect(others).toEqual([]);
+    expect(finding).toMatchObject({
+      key: "can.errorCounter",
+      severity: "warning",
+      title: "CAN error counter reached 128",
+      count: 2,
+      at: { start: 20, end: 23 },
+    });
+    expect(finding.evidence.map(({ limit }) => limit)).toEqual([96, 96]);
+  });
+
+  test("the 2027 fields win when both exist", async () => {
+    const run = await robotRun((w) => {
+      busy(40, 1)(w);
+      w.put(`${CAN}/RX/Errors`, "int64", 0, 0);
+      pct(0.95)(w);
+      w.put(`${OLD}/OffCount`, "int64", 0, 0);
+      w.put(`${OLD}/OffCount`, "int64", 20, 3);
+    });
+    expect(check(run)).toEqual({ findings: [], skipped: [] });
+  });
+
+  test("the robot log's old fields come before the DS log", async () => {
+    const files = [
+      { name: "robot.wpilog", data: robotLog(pct(0.4)) },
+      { name: "ds.wpilog", data: dsLog((w) => w.put(DS_CAN, "double", 0, 80)) },
+    ];
+    expect(check((await loadRun(files)).run).findings).toEqual([]);
+  });
+
+  test("fields without any values count as not recorded", async () => {
+    // A start record and no data, as in logs saved through AdvantageScope.
+    const run = await robotRun((w) => {
+      for (const field of ["Utilization", "OffCount", "TxFullCount", "ReceiveErrorCount", "TransmitErrorCount"]) {
+        w.put(`${OLD}/${field}`, "int64", 0, new Uint8Array(0));
+      }
+    });
+    expect(check(run).skipped.map(({ what }) => what)).toEqual(["CAN usage", "CAN errors"]);
+  });
+});

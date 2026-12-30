@@ -1,5 +1,5 @@
 import type { Limits } from "../limits.ts";
-import { type Series, valueAt } from "../model.ts";
+import type { Series } from "../model.ts";
 import type { Run, Source } from "../run/load.ts";
 import type { Interval, Phase } from "../run/phases.ts";
 import { format } from "./format.ts";
@@ -115,7 +115,9 @@ function dipFindings(key: string, data: Data, flag: Data | undefined, { battery 
   // The other log can flag a brownout after this one ended, when nothing is known about the motors.
   const moment = worst.lowest?.t ?? worst.start;
   if (data.source === "robot" && moment <= data.from.log.end) {
-    const top = drawingMost(data.from, moment);
+    // Current is logged much less often than voltage, so the peak may be read a little before or after.
+    const around = { start: worst.start - battery.drawWithinSec, end: worst.end + battery.drawWithinSec };
+    const top = drawingMost(data.from, around);
     if (top.length > 0) {
       detail.push(`Drawing most: ${top.map(({ name, amps }) => `${name} ${Math.round(amps)} A`).join(", ")}`);
       evidence.push(...top.map(({ name, series }) => ({ label: name, unit: "A", series })));
@@ -181,13 +183,15 @@ function withLowest(dips: Dip[], volts: Series<number>, logEnd: number): (Dip & 
   return out;
 }
 
-function drawingMost(robot: Source, t: number) {
+/** Each motor's highest current in `within`. */
+function drawingMost(robot: Source, within: Interval) {
   return motorNames(robot)
     .map((motor) => {
       const series = numbers(robot.find(`Motors/${motor}/CurrentDraw`)!);
-      return { name: shortName(motor), amps: valueAt(series, t), series };
+      const amps = held(series, [within]).reduce((most, { v }) => Math.max(most, v), -Infinity);
+      return { name: shortName(motor), amps, series };
     })
-    .filter((motor): motor is typeof motor & { amps: number } => motor.amps !== undefined)
+    .filter(({ amps }) => amps > -Infinity)
     .sort((a, b) => b.amps - a.amps)
     .slice(0, NAMED);
 }

@@ -10,10 +10,14 @@ const PORT_FIELD = /^SystemStats\/Network\/CAN(\d+)\//i;
 /** The field of one port's usage in each kind of DS log. The older one has a single bus. */
 const DS_USAGE = "DS:/Dscomm/Status/Resources/CanBusUtilizations/";
 const NI_USAGE = "DSLog/CANUtilization";
+/** Up to 2026 the robot code logs one bus, without a port number. */
+const OLD = "SystemStats/CANBus/";
+const ERROR_COUNTERS = { ReceiveErrorCount: "CAN receive error count", TransmitErrorCount: "CAN transmit error count" };
 const FAULTS = { CANBusDown: "CAN bus down", CANBusUnavail: "CAN bus unavailable" };
 
 interface Port {
-  port: string;
+  /** Missing when the log has only one bus. */
+  port?: string;
   series: Series<number>;
 }
 
@@ -33,12 +37,15 @@ export const canCheck: Check = {
 
     const robotUsage =
       robot === null ? [] : robotPorts.flatMap((port) => portSeries(robot, port, "Utilization")).filter(hasValues);
+    const ownUsage = robotUsage.length > 0 ? robotUsage : oldUsage(robot).filter(hasValues);
     const [source, from, usage] =
-      robotUsage.length > 0 ? (["robot", robot, robotUsage] as const) : (["ds", ds, dsUsage(ds).filter(hasValues)] as const);
+      ownUsage.length > 0 ? (["robot", robot, ownUsage] as const) : (["ds", ds, dsUsage(ds).filter(hasValues)] as const);
     if (usage.length === 0) skipped.push({ group: "can", what: "CAN usage", why: notRecorded(run, "it") });
     const records = (port: string) =>
       ["RX/Errors", "TX/Errors", "InterfaceUp"].some((field) => robot?.find(`SystemStats/Network/CAN${port}/${field}`));
-    if (!robotPorts.some(records) && faults.length === 0) {
+    const current = robotPorts.some(records) || faults.length > 0;
+    const old = current ? [] : ["OffCount", "TxFullCount", ...Object.keys(ERROR_COUNTERS)].filter((f) => oldField(robot, f));
+    if (!current && old.length === 0) {
       const why = robot === null ? "Needs an AdvantageKit log" : "The robot log does not record them";
       skipped.push({ group: "can", what: "CAN errors", why });
     }
@@ -50,6 +57,7 @@ export const canCheck: Check = {
       for (const port of robotPorts.filter((port) => hasTraffic(robot, port))) {
         findings.push(...errorFindings(robot, port, robot.phases), ...downFindings(robot, port, robot.phases));
       }
+      if (!current) findings.push(...oldErrorFindings(robot, robot.phases, limits));
       for (const { field, label, series } of faults) {
         const rises = increases(series, robot.phases);
         if (rises.length === 0) continue;
@@ -69,7 +77,7 @@ function portsOf(robot: Source): string[] {
   return [...new Set(found)].sort();
 }
 
-function portSeries(robot: Source, port: string, field: string): Port[] {
+function portSeries(robot: Source, port: string, field: string): { port: string; series: Series<number> }[] {
   const series = robot.find(`SystemStats/Network/CAN${port}/${field}`);
   return series ? [{ port, series: numbers(series) }] : [];
 }
@@ -81,6 +89,68 @@ function hasTraffic(robot: Source, port: string): boolean {
   );
 }
 
+/** Undefined without any value: some logs name a field and never write to it. */
+function oldField(robot: Source | null, field: string): Series<number> | undefined {
+  const series = numbers(robot?.find(OLD + field) ?? { t: [], v: [] });
+  return series.t.length > 0 ? series : undefined;
+}
+
+/**
+ * The unit is unconfirmed: no log with a value was available. It should be a share from 0 to 1,
+ * so a series that never goes above 1 is taken as that, and any other as percent.
+ */
+function oldUsage(robot: Source | null): Port[] {
+  const series = oldField(robot, "Utilization");
+  if (series === undefined) return [];
+  const scale = series.v.every((v) => v <= 1) ? 100 : 1;
+  return [{ series: { t: series.t, v: series.v.map((v) => v * scale) } }];
+}
+
+function oldErrorFindings(robot: Source, phases: Phase[], { can }: Limits): Finding[] {
+  const findings: Finding[] = [];
+  const counters = [
+    { field: "OffCount", key: "can.off", what: "CAN bus off count", severity: "serious", why: "The bus switched itself off" },
+    { field: "TxFullCount", key: "can.txFull", what: "CAN transmit full count", severity: "warning", why: "Messages could not be sent in time" },
+  ] as const;
+  for (const { field, key, what, severity, why } of counters) {
+    const series = oldField(robot, field);
+    if (series === undefined) continue;
+    const rises = increases(series, phases);
+    if (rises.length === 0) continue;
+    findings.push({ ...rising(key, what, rises, [{ label: what, unit: "", series }]), severity, detail: [why] });
+  }
+
+  // These two rise and fall in normal use, so only a high count says something.
+  const counts = Object.entries(ERROR_COUNTERS).flatMap(([field, label]) => {
+    const series = oldField(robot, field);
+    return series ? [{ label, unit: "", series, limit: can.errorCounter }] : [];
+  });
+  const high: (Interval & { max: number })[] = [];
+  const found = counts.flatMap(({ series }) => spans(series, (v) => v >= can.errorCounter, 0, phases));
+  // Both directions at once are one problem.
+  for (const span of found.sort((a, b) => a.start - b.start)) {
+    const last = high.at(-1);
+    if (last !== undefined && span.start <= last.end) {
+      last.end = Math.max(last.end, span.end);
+      last.max = Math.max(last.max, span.max);
+    } else high.push({ ...span });
+  }
+  if (high.length === 0) return findings;
+  const worst = high.reduce((a, b) => (b.max > a.max ? b : a));
+  findings.push({
+    key: "can.errorCounter",
+    group: "can",
+    severity: "warning",
+    source: "robot",
+    title: `CAN error counter reached ${worst.max}`,
+    detail: [`${can.errorCounter} or more means the bus is seeing many errors`],
+    at: { start: worst.start, end: worst.end },
+    count: high.length,
+    evidence: counts,
+  });
+  return findings;
+}
+
 function dsUsage(ds: Source | null): Port[] {
   if (ds === null) return [];
   const found = ds.names(DS_USAGE).flatMap((name) => {
@@ -89,7 +159,7 @@ function dsUsage(ds: Source | null): Port[] {
   });
   if (found.length > 0) return found;
   const old = ds.find(NI_USAGE);
-  return old ? [{ port: "0", series: numbers(old) }] : [];
+  return old ? [{ series: numbers(old) }] : [];
 }
 
 function usageFindings(
@@ -104,19 +174,20 @@ function usageFindings(
   // The title and time must show a period that earned the severity, not a higher but short spike.
   const earned = high.filter((h) => severe.some((s) => s.start >= h.start && s.end <= h.end));
   const worst = (earned.length > 0 ? earned : high).reduce((a, b) => (b.max > a.max ? b : a));
+  const bus = port === undefined ? "CAN" : `CAN port ${port}`;
   return [
     {
-      key: `can.usage.${port}`,
+      key: port === undefined ? "can.usage" : `can.usage.${port}`,
       group: "can",
       severity: severe.length > 0 ? "serious" : "warning",
       source,
-      title: `CAN port ${port} usage reached ${Math.round(worst.max)}%`,
+      title: `${bus} usage reached ${Math.round(worst.max)}%`,
       detail: [`Above ${can.warnPct}% for ${total(high).toFixed(1)} s in total`],
       at: { start: worst.start, end: worst.end },
       count: high.length,
       evidence: [
         {
-          label: `CAN port ${port} usage`,
+          label: `${bus} usage`,
           unit: "%",
           series,
           limit: can.warnPct,

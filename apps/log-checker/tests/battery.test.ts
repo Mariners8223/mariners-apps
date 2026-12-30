@@ -84,6 +84,29 @@ describe("dips", () => {
     expect(f[0].evidence.map(({ label }) => label)).toEqual(["Battery", "A", "B", "C"]);
   });
 
+  const motor = (w: WpilogWriter, name: string, samples: [number, number][]) => {
+    for (const [t, amps] of samples) w.put(`/Motors/${name}/CurrentDraw`, "double", t, amps);
+  };
+
+  test("takes each motor's highest current around the dip, as current is logged less often", async () => {
+    const f = await findings((w) => {
+      dip(6.6, 0.02)(w);
+      // The peak is read 0.04 s after the low, after the dip is over.
+      motor(w, "Shooter", [[0, 1], [19.94, 4], [20.04, 36], [20.14, 7]]);
+      motor(w, "Kicker", [[0, 1], [19.92, 20], [20.02, 2]]);
+      motor(w, "Arm", [[0, 1], [19.5, 90], [19.7, 3], [20.15, 80]]);
+    });
+    expect(f[0].detail).toContain("Drawing most: Shooter 36 A, Kicker 20 A, Arm 3 A");
+  });
+
+  test("a current that started holding before the dip counts", async () => {
+    const f = await findings((w) => {
+      dip(6.6)(w);
+      motor(w, "Shooter", [[0, 30]]);
+    });
+    expect(f[0].detail).toContain("Drawing most: Shooter 30 A");
+  });
+
   test("many dips become one item with the worst one", async () => {
     const f = await findings((w) => {
       [7.5, 7.6, 6.2, 7.7, 7.8].forEach((volts, i) => dip(volts, 0.5, 20 + 5 * i)(w));

@@ -77,8 +77,9 @@ Unless stated, checks count only time when the robot was enabled. Limits are sta
 
 | Check | Warning | Serious | Source |
 | --- | --- | --- | --- |
-| CAN usage, per port | above 70% for 0.5 s | above 90% for 0.5 s | `SystemStats/Network/CAN<n>/Utilization`, DS `CanBusUtilizations/<n>` or old DS CAN usage |
+| CAN usage, per port | above 70% for 0.5 s | above 90% for 0.5 s | `SystemStats/Network/CAN<n>/Utilization`, `SystemStats/CANBus/Utilization` on logs until 2026 (one bus; added while building), DS `CanBusUtilizations/<n>` or old DS CAN usage |
 | CAN errors | error count or fault count goes up | port goes down after being up | `SystemStats/Network/CAN<n>/...`, `FaultCounts/CANBus...` |
+| CAN errors on logs until 2026 (added while building) | transmit full count goes up, or a receive or transmit error count reaches 96 | bus off count goes up | `SystemStats/CANBus/OffCount`, `TxFullCount`, `ReceiveErrorCount`, `TransmitErrorCount` |
 | Camera disconnected | any drop | 2 s or more, or never connected | `Camera/<name>/IsConnected` |
 | Vision results rejected, per camera | over 50% | over 80% | `RealOutputs/Vision/<name>/Accepted Poses`, `Rejected Poses`, `Rejected Reason` |
 | Battery dip | below 8 V | below 7 V, or any brownout | `SystemStats/BatteryVoltage`, `Faults/Brownout`, DS battery and brownout |
@@ -90,7 +91,7 @@ Unless stated, checks count only time when the robot was enabled. Limits are sta
 | Motor fault text | any new fault | none | `Motors/*/CurrentFaults` (Spark only) |
 | Connection | delay above 50 ms or packet loss above 10%, for 1 s | connection lost | Driver Station log |
 | Robot code stopped | none | crash or code not ready | DS `ProgramCrashInfo`, `HasUserCodeReady`, old DS events |
-| Slow loops | over 5% of loops above 25 ms | none | `RealOutputs/LoggedRobot/FullCycleMS` |
+| Slow loops | over 5% of loops above 25 ms | none | `RealOutputs/LoggedRobot/FullCycleMS`; without it, "Could not check" gives the number of loop overrun warnings in the console (added while building) |
 | Your code's alerts | medium alerts | high alerts | `RealOutputs/Alerts/...`, `RealOutputs/AlertGroups/...` |
 | Console errors | any, identical ones grouped with a count | none | DS console, `RealOutputs/Console` |
 | Swerve encoder magnet | orange | red or invalid | `SwerveModule/*/MagentHleath` (spelled this way in the robot code; accept `MagnetHealth` too) |
@@ -99,7 +100,7 @@ Details that matter:
 
 - **Rejected vision results.** "Spinning Too Fast" is shown but left out of the percentage, because the robot code rejects those on purpose. Needs at least 20 results before it judges. Older logs have no reasons, so only the percentage is shown.
 - **Counting.** AdvantageKit writes a value only when it changes. (planning) Vision results are counted from the accepted and rejected pose lists, which change with every frame. The reason text is not written again when it stays the same, so it must not be counted on its own.
-- **Battery dips** list the three motors drawing the most current at that moment. The TalonFX current values update 10 times a second, so very short spikes can be missed; the page says this. Dips less than 1 s apart count as one (added after trying the older logs): one motor pulsing gave 48 and 102 dips, which read as that many separate problems.
+- **Battery dips** list the three motors drawing the most current: each motor's highest during the dip and 0.1 s either side (added while building). The TalonFX current values update 10 times a second, so very short spikes can be missed; the page says this. Dips less than 1 s apart count as one (added after trying the older logs): one motor pulsing gave 48 and 102 dips, which read as that many separate problems.
 - **Motor groups** are motors whose names match once front/back, left/right and numbers are removed, for example the four "Drive Motor"s. A group needs at least three motors.
 - **Frozen values** are worded as "may have disconnected". (Added while building) They count only if the last values show the motor working (1 V, 10% duty or 1 A) or its supply voltage reads 0. On the team's older logs, stopped motors that simply held still gave five false alarms. A motor that disconnects while stopped is therefore not detected, and the page says so.
 - **One problem, one item.** A camera drop that also raises its own "Disconnected" alert appears once.

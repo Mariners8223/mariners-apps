@@ -130,9 +130,9 @@ Every number the checks compare against is in `src/limits.ts`. For example, `bat
 - The limits are starting values. Change them as we learn.
 - If a log has no match number, two different matches with the same timing can line up as if they were one.
 - The page has only been tested in Chromium. A 200 MB log used about 1.5 GB of memory.
-- CAN usage is only read the way 2027 robot code logs it. A 2026 log may show it as not recorded.
-- "Drawing most" uses the last current each motor reported. Motors report about 10 times a second, so during a very short dip the number can be old.
-- Loop overrun warnings in the console are not listed. Slow loops are only checked when the log has loop times.
+- CAN on logs until 2026 has never been tried with real values: our older logs name the CAN fields but hold nothing in them. We don't know if usage is logged as 0 to 1 or as percent, so the page guesses.
+- "Drawing most" shows each motor's highest current close to the dip. Motors report about 10 times a second, so a very short peak can still be missed.
+- Loop overrun warnings in the console are not items in the list. Slow loops are only checked when the log has loop times. Without them, "Could not check" says how many warnings the console has.
 
 ## Code from others
 
