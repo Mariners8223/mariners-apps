@@ -41,7 +41,7 @@ export const canCheck: Check = {
     const ownUsage = robotUsage.length > 0 ? robotUsage : oldUsage(robot).filter(hasValues);
     const [source, from, usage] =
       ownUsage.length > 0 ? (["robot", robot, ownUsage] as const) : (["ds", ds, dsUsage(ds).filter(hasValues)] as const);
-    if (usage.length === 0) skipped.push({ group: "can", what: "CAN usage", why: notRecorded(run, "it") });
+    if (usage.length === 0) skipped.push({ group: "can", what: "CAN usage", why: notRecorded(run, "it", [DS_USAGE]) });
     const records = (port: string) =>
       ["RX/Errors", "TX/Errors", "InterfaceUp"].some((field) => robot?.find(`SystemStats/Network/CAN${port}/${field}`));
     const current = robotPorts.some(records) || faults.length > 0;

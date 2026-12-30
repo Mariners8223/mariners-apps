@@ -4,7 +4,7 @@ import type { Run, Source } from "../run/load.ts";
 import type { Interval } from "../run/phases.ts";
 import { uncovered, whyFromDs } from "./coverage.ts";
 import { format } from "./format.ts";
-import { motorNames, shortName } from "./motorNames.ts";
+import { drawSeries, motorNames, shortName } from "./motorNames.ts";
 import { notRecorded } from "./reasons.ts";
 import { flags, held, numbers, spans, without } from "./spans.ts";
 import type { Check, CheckResult, Evidence, Finding, Skipped } from "./types.ts";
@@ -43,11 +43,11 @@ export const batteryCheck: Check = {
     const volts = logs.find((log) => log.volts.t.length > 0);
     const flag = volts?.brownout.t.length ? volts : logs.find((log) => log.brownout.t.length > 0);
     if (volts === undefined) {
-      skipped.push({ group: "power", what: "Battery voltage", why: notRecorded(run, "a usable voltage") });
+      skipped.push({ group: "power", what: "Battery voltage", why: notRecorded(run, "a usable voltage", VOLTAGE) });
     }
 
     if (flag === undefined) {
-      skipped.push({ group: "power", what: "Brownouts", why: notRecorded(run, "a usable brownout flag") });
+      skipped.push({ group: "power", what: "Brownouts", why: notRecorded(run, "a usable brownout flag", BROWNOUT) });
     }
 
     const main = volts ?? flag;
@@ -201,7 +201,7 @@ function withLowest(dips: Dip[], volts: Series<number>, logEnd: number): (Dip & 
 function drawingMost(robot: Source, within: Interval) {
   return motorNames(robot)
     .map((motor) => {
-      const series = numbers(robot.find(`Motors/${motor}/CurrentDraw`)!);
+      const series = drawSeries(robot, motor, "CurrentDraw");
       const amps = held(series, [within]).reduce((most, { v }) => Math.max(most, v), -Infinity);
       return { name: shortName(motor), amps, series };
     })

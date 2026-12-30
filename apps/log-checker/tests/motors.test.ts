@@ -1,8 +1,9 @@
 import { describe, expect, test } from "vitest";
+import { batteryCheck } from "../src/checks/battery.ts";
 import { partnerGroup } from "../src/checks/motorNames.ts";
 import { motorsCheck } from "../src/checks/motors.ts";
 import { limits } from "../src/limits.ts";
-import { robotRun } from "./support/runs.ts";
+import { dsRun, robotRun } from "./support/runs.ts";
 import type { WpilogWriter } from "./support/wpilogWriter.ts";
 
 const DRIVES = ["Front_Left", "Front_Right", "Back_Left", "Back_Right"].map((c) => `Drivebase/${c} Drive Motor`);
@@ -253,7 +254,6 @@ describe("frozen values", () => {
   test("a motor that never logged anything is listed as skipped, not frozen", async () => {
     const { findings, skipped } = await check((w) => {
       put(w, FL, "CurrentDraw", 0, 0);
-      put(w, FL, "VoltageInput", 0, 0);
       alive(w, DRIVES[1]);
       alive(w, DRIVES[2]);
     });
@@ -263,6 +263,88 @@ describe("frozen values", () => {
       what: "Front_Left Drive Motor",
       why: "It only ever logged zeros, so there is nothing to check. It may not be connected",
     });
+  });
+});
+
+describe("a motor without power", () => {
+  const dead = (w: WpilogWriter) => {
+    for (const field of ["CurrentDraw", "VoltageInput", "PowerDraw", "Temperature"]) put(w, FL, field, 0, 0);
+  };
+  const SILENT = {
+    key: `motor.silent.${FL}`,
+    group: "drive",
+    severity: "warning",
+    title: "Front_Left Drive Motor read 0 V the whole time the robot was enabled, it may not be connected",
+    detail: ["Other motors did have power"],
+    at: null,
+    count: 1,
+  };
+
+  test("0 V for all enabled time warns while others show voltage, and is not also listed as unchecked", async () => {
+    const { findings, skipped } = await check((w) => {
+      dead(w);
+      alive(w, DRIVES[1]);
+      alive(w, DRIVES[2]);
+    });
+    expect(findings).toMatchObject([SILENT]);
+    expect(findings).toHaveLength(1);
+    expect(skipped.map(({ what }) => what)).not.toContain("Front_Left Drive Motor");
+  });
+
+  test("one that lost its power before the enable is not called frozen too, or compared with its partners", async () => {
+    const findings = await found((w) => {
+      alive(w, FL, 0, 5);
+      put(w, FL, "VoltageInput", 5, 0);
+      put(w, FL, "PowerDraw", 0, 0);
+      for (const [i, value] of [130, 100, 100].entries()) {
+        alive(w, DRIVES[i + 1]);
+        put(w, DRIVES[i + 1], "PowerDraw", 0, value);
+      }
+    });
+    expect(findings).toMatchObject([SILENT]);
+    expect(findings).toHaveLength(1);
+  });
+
+  test("no motor with voltage, or some voltage while enabled, is no warning", async () => {
+    expect(await found(dead)).toEqual([]);
+    const some = await found((w) => {
+      dead(w);
+      put(w, FL, "VoltageInput", 59, 12);
+      alive(w, DRIVES[1]);
+    });
+    expect(some.filter(({ key }) => key.startsWith("motor.silent"))).toEqual([]);
+  });
+});
+
+describe("current that is not a number", () => {
+  // The robot code divides by the supply voltage, so a Spark that drops out logs infinite current.
+  const dropsOut = (w: WpilogWriter) => {
+    for (const motor of DRIVES) {
+      alive(w, motor);
+      put(w, motor, "CurrentDraw", 0, 10);
+      put(w, motor, "PowerDraw", 0, 100);
+    }
+    put(w, FL, "CurrentDraw", 0, 170);
+    put(w, FL, "PowerDraw", 0, 900);
+    put(w, FL, "CurrentDraw", 10.5, Infinity);
+    put(w, FL, "PowerDraw", 10.5, NaN);
+  };
+
+  test("counts as 0 in the total and among partners", async () => {
+    // The old values would be 200 A in total, and nine times the power of its partners.
+    expect((await found(dropsOut)).map(({ key }) => key)).toEqual([]);
+  });
+
+  test("does not leave a dead motor under Drawing most", async () => {
+    const run = await robotRun((w) => {
+      dropsOut(w);
+      w.put("/SystemStats/BatteryVoltage", "double", 0, 12.6);
+      w.put("/SystemStats/BatteryVoltage", "double", 40, 6.5);
+      w.put("/SystemStats/BatteryVoltage", "double", 41, 12.6);
+    });
+    const [dip] = batteryCheck.run(run, limits).findings;
+    expect(dip.detail[0]).toMatch(/^Drawing most: /);
+    expect(dip.detail[0]).not.toContain("Front_Left");
   });
 });
 
@@ -335,6 +417,11 @@ describe("what could not be checked", () => {
   test("a logged power board is still not checked", async () => {
     const { skipped } = await check((w) => w.put("/PowerDistribution/TotalCurrent", "double", 0, 3));
     expect(skipped).toContainEqual({ group: "power", what: BOARD, why: "This page does not check it yet" });
+  });
+
+  test("without a robot log nothing is said about the robot code", async () => {
+    const { skipped } = motorsCheck.run(await dsRun(() => {}), limits);
+    expect(skipped).toContainEqual({ group: "power", what: BOARD, why: "Needs an AdvantageKit log" });
   });
 
   test("no motor fields at all", async () => {

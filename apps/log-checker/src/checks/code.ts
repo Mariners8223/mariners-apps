@@ -2,10 +2,10 @@ import type { Limits } from "../limits.ts";
 import { type Series, type Value, valueAt } from "../model.ts";
 import type { Run, Source } from "../run/load.ts";
 import { type Interval, phaseLabel } from "../run/phases.ts";
-import { countedDrops, HAS_TCP } from "./connection.ts";
+import { HAS_TCP, sortDrops } from "./connection.ts";
 import { firstEnable } from "./coverage.ts";
 import { format } from "./format.ts";
-import { notRecorded } from "./reasons.ts";
+import { missingInDs, notRecorded } from "./reasons.ts";
 import { flags, numbers, partFinder, shares, spans, stretches, without } from "./spans.ts";
 import type { Check, CheckResult, Finding, Skipped } from "./types.ts";
 
@@ -58,7 +58,7 @@ export const codeCheck: Check = {
 
     const ready = ds.find(CODE_READY);
     let notReady: Interval[] = [];
-    if (!ready) skip("Robot code ready", "The Driver Station log does not record it");
+    if (!ready) skip("Robot code ready", missingInDs(ds, [CODE_READY]));
     else if (ds.phases === null) {
       skip("Robot code ready", "The Driver Station log does not say when the robot was enabled");
     } else {
@@ -68,7 +68,7 @@ export const codeCheck: Check = {
       const down = (minSec: number) => spans(tcp, (v) => v === 0, minSec, whole);
       // The two ends of a lost connection rarely show at the same moment here, so the time around it goes too.
       const after = limits.connection.lostAfterSec;
-      const around = countedDrops(down(limits.connection.lostForSec), ds.phases, limits).map(({ start, end }) => ({
+      const around = sortDrops(down(limits.connection.lostForSec), ds.phases, limits).enabled.map(({ start, end }) => ({
         start: start - after,
         end: end + after,
       }));
@@ -283,7 +283,7 @@ export const consoleCheck: Check = {
     const skip = (why: string) => skipped.push({ group: "code", what: "Console errors", why });
     const inDs = ds !== null && (ds.names(CONSOLE).length > 0 || ds.find(NI_EVENTS) !== null);
     if (!inDs && !robot?.find(ROBOT_CONSOLE)) {
-      skip(notRecorded(run, "console messages"));
+      skip(notRecorded(run, "console messages", [`${CONSOLE}ErrorInfo`]));
       return { findings: [], skipped };
     }
     if (ds?.find(`${CONSOLE}ErrorInfo/Details`) && !ds.find(`${CONSOLE}ErrorInfo/IsError`)) {

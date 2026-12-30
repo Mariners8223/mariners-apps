@@ -43,14 +43,52 @@ describe("lost connection", () => {
     ]);
   });
 
-  test("a drop that starts while disabled is ignored", async () => {
+  const enabled = [{ start: 10, end: 60, mode: "teleop" as const }, { start: 80, end: 120, mode: "teleop" as const }];
+  const drops = async (...periods: [number, number][]) => {
+    const run = await dsRun((w) => {
+      tcp(w, 0, true);
+      for (const [from, to] of periods) {
+        tcp(w, from, false);
+        tcp(w, to, true);
+      }
+    }, enabled);
+    return connectionCheck.run(run, limits).findings;
+  };
+
+  test("a longer time after the disable it is one note", async () => {
+    expect(await drops([63, 65], [66, 74], [130, 131])).toMatchObject([
+      {
+        key: "connection.disabled",
+        severity: "note",
+        title: "Lost connection for 8.0 s while disabled",
+        detail: ["Lost for 11.0 s in total", "This may just be the robot being switched off"],
+        at: { start: 66, end: 74 },
+        count: 3,
+      },
+    ]);
+  });
+
+  test("before the first enable, or for a moment, it is nothing", async () => {
+    expect(await drops([3, 6], [65, 65.3])).toEqual([]);
+  });
+
+  test("a drop still going at the next enable counts from there", async () => {
+    expect(await drops([65, 83])).toMatchObject([
+      { key: "connection.lost", severity: "serious", title: "Lost connection to the robot for 3.0 s", at: { start: 80, end: 83 } },
+    ]);
+    // Back within half a second of the enable is no lost connection while enabled.
+    expect(await drops([65, 80.3])).toMatchObject([{ key: "connection.disabled", at: { start: 65, end: 80.3 } }]);
+  });
+
+  test("a drop that starts while disabled is a note", async () => {
     const { findings } = await check((w) => {
       tcp(w, 0, false);
       tcp(w, 5, true);
       tcp(w, 65, false);
       tcp(w, 70, true);
     });
-    expect(findings).toEqual([]);
+    expect(findings).toMatchObject([{ severity: "note", title: "Lost connection for 5.0 s while disabled" }]);
+    expect(findings).toHaveLength(1);
   });
 
   test("a drop that disables the robot is timed in full", async () => {
@@ -109,8 +147,10 @@ describe("lost connection", () => {
     ]);
   });
 
-  test("a robot switched off 5 s after disable is not a lost connection", async () => {
-    expect((await offAfterDisable(8)).findings).toEqual([]);
+  test("a robot switched off 5 s after disable is only a note", async () => {
+    expect((await offAfterDisable(8)).findings).toMatchObject([
+      { key: "connection.disabled", severity: "note", title: "Lost connection for 2.0 s while disabled" },
+    ]);
   });
 
   test("NI loss of 100% for 0.4 s is nothing", async () => {

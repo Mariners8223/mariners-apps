@@ -2,12 +2,14 @@ import type { Limits } from "../limits.ts";
 import type { Series } from "../model.ts";
 import type { Run } from "../run/load.ts";
 import type { Interval, Phase } from "../run/phases.ts";
+import { totalSec } from "./coverage.ts";
 import { format } from "./format.ts";
+import { missingInDs } from "./reasons.ts";
 import { flags, numbers, spans, without } from "./spans.ts";
 import type { Check, CheckResult, Evidence, Finding, Skipped } from "./types.ts";
 
 export const HAS_TCP = "DS:/Dscomm/Status/Connection/HasTcpConn";
-/** Taken to be in ms. No real 2027 log was available to confirm the unit. */
+/** Round trip, in ms according to AdvantageScope's documentation of these logs. */
 const PACKET_TIME = "DS:/Dscomm/Status/Timing/PacketTime";
 const TRIP_TIME = "DSLog/TripTimeMS";
 const NI_LOSS = "DSLog/PacketLoss";
@@ -23,7 +25,6 @@ export const connectionCheck: Check = {
       skip("Connection", "Needs a Driver Station log");
       return { findings, skipped };
     }
-    const missing = "The Driver Station log does not record it";
     const { connection } = limits;
     const tcp = ds.find(HAS_TCP);
     const loss = ds.find(NI_LOSS);
@@ -32,12 +33,12 @@ export const connectionCheck: Check = {
     // The older Driver Station has no connection flag, but with no connection every packet is lost.
     const down = tcp ? flags(tcp) : loss ? numbers(loss) : null;
     const isDown = tcp ? (v: number) => v === 0 : (v: number) => v >= connection.lostLoss;
-    if (down === null) skip("Lost connection", missing);
-    if (!delay) skip("Connection delay", missing);
+    if (down === null) skip("Lost connection", missingInDs(ds, [HAS_TCP]));
+    if (!delay) skip("Connection delay", missingInDs(ds, [PACKET_TIME]));
     if (!loss) {
       skip(
         "Packet loss",
-        dsKind === "first" ? "This page does not know yet what the 2027 lost packet number counts" : missing,
+        dsKind === "first" ? "This page does not know yet what the 2027 lost packet number counts" : missingInDs(ds, []),
       );
     }
 
@@ -56,7 +57,8 @@ export const connectionCheck: Check = {
       : loss
         ? [{ label: "Packet loss", unit: "%", series: inPercent(numbers(loss)) }]
         : [];
-    findings.push(...lostFindings(evidence, countedDrops(lost, phases, limits)));
+    const drops = sortDrops(lost, phases, limits);
+    findings.push(...lostFindings(evidence, drops.enabled), ...disabledFindings(evidence, drops.disabled));
 
     const connected = without(phases, lost);
     if (delay) findings.push(...delayFindings(numbers(delay), connected, limits));
@@ -66,13 +68,24 @@ export const connectionCheck: Check = {
 };
 
 /**
- * The drops that start while enabled, or just after: the robot can show as disabled
- * a moment before the connection shows as lost.
+ * `enabled`: the drops that start while enabled, or just after, because the robot can show as disabled
+ * a moment before the connection shows as lost. Also what is left of an earlier drop at the next enable.
+ * `disabled`: every other drop after the first enable.
  */
-export function countedDrops(lost: Interval[], phases: Phase[], { connection }: Limits): Interval[] {
-  return lost.filter((drop) =>
-    phases.some(({ start, end }) => drop.start >= start && drop.start <= end + connection.lostAfterSec),
-  );
+export function sortDrops(
+  lost: Interval[],
+  phases: Phase[],
+  { connection }: Limits,
+): { enabled: Interval[]; disabled: Interval[] } {
+  const out: { enabled: Interval[]; disabled: Interval[] } = { enabled: [], disabled: [] };
+  for (const { start, end } of lost) {
+    const next = phases.find((phase) => phase.start > start && end - phase.start >= connection.lostForSec);
+    if (phases.some((phase) => start >= phase.start && start <= phase.end + connection.lostAfterSec)) {
+      out.enabled.push({ start, end });
+    } else if (next !== undefined) out.enabled.push({ start: next.start, end });
+    else if (phases.length > 0 && start > phases[0].start) out.disabled.push({ start, end });
+  }
+  return out;
 }
 
 function lostFindings(evidence: Evidence[], drops: Interval[]): Finding[] {
@@ -85,7 +98,29 @@ function lostFindings(evidence: Evidence[], drops: Interval[]): Finding[] {
       severity: "serious",
       source: "ds",
       title: `Lost connection to the robot for ${(worst.end - worst.start).toFixed(1)} s`,
-      detail: drops.length > 1 ? [`Lost for ${total(drops).toFixed(1)} s in total`] : [],
+      detail: drops.length > 1 ? [`Lost for ${totalSec(drops).toFixed(1)} s in total`] : [],
+      at: { start: worst.start, end: worst.end },
+      count: drops.length,
+      evidence,
+    },
+  ];
+}
+
+/** Never more than a note: teams switch the robot off and on between practice runs in one log. */
+function disabledFindings(evidence: Evidence[], drops: Interval[]): Finding[] {
+  if (drops.length === 0) return [];
+  const worst = drops.reduce((a, b) => (b.end - b.start > a.end - a.start ? b : a));
+  return [
+    {
+      key: "connection.disabled",
+      group: "connection",
+      severity: "note",
+      source: "ds",
+      title: `Lost connection for ${(worst.end - worst.start).toFixed(1)} s while disabled`,
+      detail: [
+        ...(drops.length > 1 ? [`Lost for ${totalSec(drops).toFixed(1)} s in total`] : []),
+        "This may just be the robot being switched off",
+      ],
       at: { start: worst.start, end: worst.end },
       count: drops.length,
       evidence,
@@ -105,7 +140,7 @@ function delayFindings(series: Series<number>, within: Interval[], { connection 
       severity: "warning",
       source: "ds",
       title: `Connection delay reached ${format(worst.max, 0, delayMs)} ms`,
-      detail: [`Above ${delayMs} ms for ${total(high).toFixed(1)} s in total`],
+      detail: [`Above ${delayMs} ms for ${totalSec(high).toFixed(1)} s in total`],
       at: { start: worst.start, end: worst.end },
       count: high.length,
       evidence: [{ label: "Connection delay", unit: "ms", series, limit: delayMs }],
@@ -125,7 +160,7 @@ function lossFindings(series: Series<number>, within: Interval[], { connection }
       severity: "warning",
       source: "ds",
       title: `Packet loss reached ${format(worst.max * 100, 0, limit)}%`,
-      detail: [`Above ${limit}% for ${total(high).toFixed(1)} s in total`],
+      detail: [`Above ${limit}% for ${totalSec(high).toFixed(1)} s in total`],
       at: { start: worst.start, end: worst.end },
       count: high.length,
       evidence: [{ label: "Packet loss", unit: "%", series: inPercent(series), limit }],
@@ -135,8 +170,4 @@ function lossFindings(series: Series<number>, within: Interval[], { connection }
 
 function inPercent({ t, v }: Series<number>): Series<number> {
   return { t, v: v.map((share) => share * 100) };
-}
-
-function total(periods: Interval[]): number {
-  return periods.reduce((sum, { start, end }) => sum + end - start, 0);
 }

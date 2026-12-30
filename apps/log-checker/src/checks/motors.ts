@@ -3,7 +3,7 @@ import { type Series, valueAt } from "../model.ts";
 import type { Source } from "../run/load.ts";
 import type { Interval, Phase } from "../run/phases.ts";
 import { format } from "./format.ts";
-import { motorNames, partnerGroup, shortName } from "./motorNames.ts";
+import { drawSeries, motorNames, partnerGroup, shortName } from "./motorNames.ts";
 import { held, numbers, spans, stretches } from "./spans.ts";
 import type { Check, CheckResult, Evidence, Finding, Group, Skipped } from "./types.ts";
 
@@ -29,7 +29,8 @@ export const motorsCheck: Check = {
     const skipped: Skipped[] = [];
     const skip = (what: string, why: string, group: Group = "drive") => skipped.push({ group, what, why });
     const board = robot !== null && robot.names("PowerDistribution/").length > 0;
-    skip("Power board", board ? "This page does not check it yet" : "The robot code does not log it", "power");
+    const noBoard = robot === null ? "Needs an AdvantageKit log" : "The robot code does not log it";
+    skip("Power board", board ? "This page does not check it yet" : noBoard, "power");
 
     const names = robot === null ? [] : motorNames(robot);
     if (robot === null || names.length === 0) {
@@ -42,7 +43,11 @@ export const motorsCheck: Check = {
 
     const motors = names.sort().map((name) => readMotor(robot, name));
     const answered = motors.filter((motor) => motor.answered);
-    for (const { name } of motors.filter((motor) => !motor.answered)) {
+    const silent = withoutPower(motors, phases);
+    findings.push(...silent.map(silentFinding));
+    // A motor that is reported as dead is not also compared with the others.
+    const working = answered.filter((motor) => !silent.includes(motor));
+    for (const { name } of motors.filter((motor) => !motor.answered && !silent.includes(motor))) {
       skip(shortName(name), "It only ever logged zeros, so there is nothing to check. It may not be connected");
     }
 
@@ -61,7 +66,7 @@ export const motorsCheck: Check = {
       skip("Motor temperature", "No motor logged a temperature");
     } else findings.push(...answered.flatMap((motor) => hot(motor, phases, limits)));
 
-    const groups = partnerGroups(robot, answered, limits);
+    const groups = partnerGroups(robot, working, limits);
     if (groups.length === 0) {
       skip(
         "Motors working harder than their partners",
@@ -69,8 +74,8 @@ export const motorsCheck: Check = {
       );
     } else findings.push(...groups.flatMap((group) => harder(group, phases, limits)));
 
-    if (answered.length < 2) skip("Frozen motor values", "It takes at least two motors that sent data to compare");
-    else findings.push(...frozen(answered, phases, limits));
+    if (working.length < 2) skip("Frozen motor values", "It takes at least two motors that sent data to compare");
+    else findings.push(...frozen(working, phases, limits));
 
     const faults = faultFindings(robot, names, phases);
     if (faults === null) skip("Motor fault messages", "No motor logged any fault text; only Spark motors report it");
@@ -84,7 +89,8 @@ function readMotor(robot: Source, name: string): Motor {
   const fields = new Map(
     MEASURED.flatMap((field) => {
       const series = robot.find(`Motors/${name}/${field}`);
-      return series ? [[field, numbers(series)] as const] : [];
+      if (series === null) return [];
+      return [[field, field === "CurrentDraw" ? drawSeries(robot, name, field) : numbers(series)] as const];
     }),
   );
   return { name, fields, answered: [...fields.values()].some(hasData) };
@@ -92,6 +98,27 @@ function readMotor(robot: Source, name: string): Motor {
 
 function hasData(series: Series<number> | undefined): boolean {
   return series?.v.some((v) => v !== 0) ?? false;
+}
+
+/** Motors whose supply read 0 V for all enabled time, while another motor had power. */
+function withoutPower(motors: Motor[], phases: Phase[]): Motor[] {
+  const volts = motors.map(({ fields }) => held(fields.get("VoltageInput") ?? { t: [], v: [] }, phases).map(({ v }) => v));
+  if (!volts.some((values) => values.some((v) => v > 0))) return [];
+  return motors.filter((_, i) => volts[i].length > 0 && volts[i].every((v) => v === 0));
+}
+
+function silentFinding({ name, fields }: Motor): Finding {
+  return {
+    key: `motor.silent.${name}`,
+    group: "drive",
+    severity: "warning",
+    source: "robot",
+    title: `${shortName(name)} read 0 V the whole time the robot was enabled, it may not be connected`,
+    detail: ["Other motors did have power"],
+    at: null,
+    count: 1,
+    evidence: [{ label: `${shortName(name)} VoltageInput`, unit: "V", series: fields.get("VoltageInput")! }],
+  };
 }
 
 function totalCurrent(motors: Motor[], phases: Phase[], { motors: limit }: Limits): Finding[] {
@@ -170,7 +197,7 @@ interface Member {
 function partnerGroups(robot: Source, motors: Motor[], { motors: limit }: Limits): Member[][] {
   const groups = new Map<string, Member[]>();
   for (const { name } of motors) {
-    const power = numbers(robot.find(`Motors/${name}/PowerDraw`) ?? { t: [], v: [] });
+    const power = drawSeries(robot, name, "PowerDraw");
     if (power.t.length === 0) continue;
     const key = partnerGroup(name);
     groups.set(key, [...(groups.get(key) ?? []), { name, power }]);

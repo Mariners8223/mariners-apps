@@ -391,7 +391,7 @@ describe("checks", () => {
   });
 
   test("every check is run by default", () => {
-    expect(new Set(allChecks.map((c) => c.id)).size).toBe(10);
+    expect(new Set(allChecks.map((c) => c.id)).size).toBe(11);
     const runs = allChecks.map((check) => vi.spyOn(check, "run"));
     buildReport(empty);
     for (const run of runs) expect(run).toHaveBeenCalledOnce();
