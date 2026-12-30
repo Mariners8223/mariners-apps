@@ -91,6 +91,36 @@ describe("dips", () => {
     expect(f).toMatchObject([{ count: 5, severity: "serious", at: { start: 30, end: 30.5 } }]);
   });
 
+  test("dips less than a second apart count as one", async () => {
+    // Three pulses 0.5 s apart, then one well after them.
+    const f = await findings((w) => {
+      [[20, 7.5], [20.6, 6.2], [21.2, 7.4], [30, 7.6]].forEach(([from, volts]) => dip(volts, 0.1, from)(w));
+    });
+    // The title and time are still the worst single dip.
+    expect(f).toMatchObject([{ count: 2, title: "Battery dipped to 6.2 V for 0.1 s", at: { start: 20.6, end: 20.7 } }]);
+  });
+
+  test("dips exactly a second apart count separately", async () => {
+    const f = await findings((w) => {
+      dip(7.5, 0.1, 20)(w);
+      dip(7.5, 0.1, 21.1)(w);
+    });
+    expect(f).toMatchObject([{ count: 2 }]);
+  });
+
+  test("the brownout wording counts the same events", async () => {
+    const f = await findings((w) => {
+      [20, 20.6, 30].forEach((from) => dip(7.5, 0.1, from)(w));
+      w.put("/SystemStats/BrownedOut", "boolean", 0, false);
+      for (const from of [20, 20.6]) {
+        w.put("/SystemStats/BrownedOut", "boolean", from, true);
+        w.put("/SystemStats/BrownedOut", "boolean", from + 0.05, false);
+      }
+    });
+    expect(f[0].count).toBe(2);
+    expect(f[0].detail).toContain("The brownout flag came on in 1 of 2");
+  });
+
   test("NaN and infinite values are skipped", async () => {
     const f = await findings((w) => {
       dip(7.5)(w);

@@ -15,6 +15,8 @@ const BROWNOUT = [
   "DS:/Dscomm/Status/Robot/StatusWord/brownout",
   "DSLog/Brownout",
 ];
+/** Room for rounding errors when comparing times. */
+const EPSILON = 1e-9;
 /** How many motors to name for a dip. */
 const NAMED = 3;
 
@@ -83,7 +85,8 @@ function dipFindings(key: string, data: Data, flag: Data | undefined, { battery 
   const dips = withLowest(merge([...low, ...flagged]), data.volts, data.from.log.end);
   if (dips.length === 0) return [];
 
-  const brownouts = dips.filter(({ brownout }) => brownout).length;
+  const counted = events(dips, battery.joinSec);
+  const brownouts = counted.filter((event) => event.some(({ brownout }) => brownout)).length;
   const severe = dips.filter(({ brownout, lowest }) => brownout || (lowest?.v ?? Infinity) < battery.seriousV);
   // The title and time must show a dip that earned the severity.
   const candidates = severe.length > 0 ? severe : dips;
@@ -99,7 +102,7 @@ function dipFindings(key: string, data: Data, flag: Data | undefined, { battery 
   // A dip in the last record of a log has no known length.
   if (sec > 0) title += sec < 0.05 ? " for less than 0.1 s" : ` for ${sec.toFixed(1)} s`;
 
-  const detail = brownouts > 0 ? [`The brownout flag came on in ${brownouts} of ${dips.length}`] : [];
+  const detail = brownouts > 0 ? [`The brownout flag came on in ${brownouts} of ${counted.length}`] : [];
   const evidence: Evidence[] = [
     {
       label: "Battery",
@@ -128,7 +131,7 @@ function dipFindings(key: string, data: Data, flag: Data | undefined, { battery 
       title,
       detail,
       at: { start: worst.start, end: worst.end },
-      count: dips.length,
+      count: counted.length,
       evidence,
     },
   ];
@@ -145,6 +148,20 @@ function merge(dips: Dip[]): Dip[] {
     } else {
       out.push({ start: dip.start, end: dip.end, brownout: dip.brownout });
     }
+  }
+  return out;
+}
+
+/**
+ * One motor pulsing can dip the battery many times a second. Dips that close together are
+ * counted as one event, so that the count does not read as that many separate problems.
+ */
+function events(dips: Dip[], joinSec: number): Dip[][] {
+  const out: Dip[][] = [];
+  for (const dip of dips) {
+    const last = out.at(-1);
+    if (last !== undefined && dip.start - last.at(-1)!.end < joinSec - EPSILON) last.push(dip);
+    else out.push([dip]);
   }
   return out;
 }
