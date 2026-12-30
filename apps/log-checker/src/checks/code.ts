@@ -192,6 +192,12 @@ export const alertsCheck: Check = {
   },
 };
 
+/** Every text the robot code's alert lists ever held. */
+export function alertTexts(robot: Source): string[] {
+  const fields = robot.names("RealOutputs/Alert").filter((name) => ALERTS.test(name));
+  return [...new Set(fields.flatMap((field) => [...shownPeriods(robot, field).keys()]))];
+}
+
 /** When each text was in a list of alerts. */
 function shownPeriods(robot: Source, field: string): Map<string, Interval[]> {
   const { t, v } = robot.find(field)!;
@@ -326,7 +332,7 @@ function crashGroups(messages: Message[], apartSec: number): Message[][] {
 }
 
 /** Numbers and Java object hashes are ignored when deciding whether two messages are the same problem. */
-function simple(text: string): string {
+export function simple(text: string): string {
   // A "-" after a letter or digit joins two words; anywhere else it is a minus sign.
   return text.replace(/@[0-9a-f]{1,8}\b/g, "@#").replace(/((?<![\w.])-)?\d+(\.\d+)?/g, "#");
 }

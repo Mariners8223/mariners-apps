@@ -48,7 +48,14 @@ export const motorsCheck: Check = {
 
     if (!answered.some((motor) => hasData(motor.fields.get("CurrentDraw")))) {
       skip("Total motor current", "No motor logged any current", "power");
-    } else findings.push(...totalCurrent(answered, phases, limits));
+    } else {
+      findings.push(...totalCurrent(answered, phases, limits));
+      skip(
+        "Very short current spikes",
+        "The motors report their current only about 10 times a second, so a very short spike can be missed",
+        "power",
+      );
+    }
 
     if (!answered.some((motor) => hasData(motor.fields.get("Temperature")))) {
       skip("Motor temperature", "No motor logged a temperature");

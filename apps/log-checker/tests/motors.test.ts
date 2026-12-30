@@ -283,6 +283,16 @@ describe("faults", () => {
 describe("what could not be checked", () => {
   const BOARD = "Power board";
 
+  test("very short current spikes are listed only when motor currents were logged", async () => {
+    const SPIKES = {
+      group: "power",
+      what: "Very short current spikes",
+      why: "The motors report their current only about 10 times a second, so a very short spike can be missed",
+    };
+    expect((await check((w) => alive(w, FL))).skipped).toContainEqual(SPIKES);
+    expect((await check(() => {})).skipped).not.toContainEqual(SPIKES);
+  });
+
   test("missing disconnect data and power board are listed as skipped", async () => {
     const { skipped } = await check((w) => alive(w, FL));
     expect(skipped).toContainEqual(expect.objectContaining({ what: "Motor disconnects" }));
