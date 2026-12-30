@@ -1,5 +1,5 @@
 import { allChecks } from "./checks/index.ts";
-import { alertTexts, simple } from "./checks/code.ts";
+import { alertTexts, RAISED_AT, simple } from "./checks/code.ts";
 import type { Check, Evidence, Finding, Severity, Skipped } from "./checks/types.ts";
 import { type Limits, limits as defaultLimits } from "./limits.ts";
 import type { Series } from "./model.ts";
@@ -75,20 +75,23 @@ function oneEach(findings: Finding[]): Finding[] {
   return [...byKey.values()];
 }
 
-/** The robot code also prints its alerts, so a console error can be an alert again. */
+/**
+ * The robot code also prints its alerts, with the alert's exact text. A console error
+ * that says anything more may be a different problem, so it stays.
+ */
 function foldConsole(findings: Finding[]): Finding[] {
-  // The keys hold the texts with their numbers taken out.
-  const alerts = findings
-    .filter(({ key }) => key.startsWith("alert."))
-    .map((finding) => ({ finding, text: finding.key.slice("alert.".length) }))
-    // The longest first, as the one that says the most about a line.
-    .sort((a, b) => b.text.length - a.text.length);
+  // The keys hold the texts with their numbers taken out. All texts of one item share a key.
+  const alerts = new Map(
+    findings
+      .filter(({ key }) => key.startsWith("alert."))
+      .map((finding) => [finding.key.slice("alert.".length).trim(), finding]),
+  );
   const times = new Map<Finding, number>();
   const rest = findings.filter((finding) => {
     if (!finding.key.startsWith("console.")) return true;
-    const alert = alerts.find(({ text }) => finding.key.slice("console.".length).includes(text));
+    const alert = alerts.get(finding.key.slice("console.".length).replace(RAISED_AT, "").trim());
     if (alert === undefined) return true;
-    times.set(alert.finding, (times.get(alert.finding) ?? 0) + finding.count);
+    times.set(alert, (times.get(alert) ?? 0) + finding.count);
     return false;
   });
   return rest.map((finding) => {
@@ -101,17 +104,39 @@ function foldConsole(findings: Finding[]): Finding[] {
 /** A camera drop is already an item, so the camera's own alert about it says nothing new. */
 function withoutCameraAlerts(findings: Finding[], robot: Source | null): Finding[] {
   const prefix = "vision.disconnect.";
-  const own = new Set(
-    findings.filter(({ key }) => key.startsWith(prefix)).map(({ key }) => `${key.slice(prefix.length)} Disconnected`),
+  const own = new Map(
+    findings
+      .filter(({ key }) => key.startsWith(prefix))
+      .map((finding) => [`${finding.key.slice(prefix.length)} Disconnected`, finding]),
   );
   if (robot === null || own.size === 0) return findings;
-  const texts = alertTexts(robot);
-  return findings.filter(({ key }) => {
-    if (!key.startsWith("alert.")) return true;
+  let texts: string[];
+  try {
+    texts = alertTexts(robot);
+  } catch (error) {
+    // An alert shown twice is better than no report.
+    console.error(error);
+    return findings;
+  }
+
+  const hidden = new Set<Finding>();
+  const raised = new Map<Finding, Severity>();
+  for (const alert of findings.filter(({ key }) => key.startsWith("alert."))) {
     // Numbered cameras share one alert item, which stays while any of them has no item of its own.
-    const listed = texts.filter((text) => `alert.${simple(text)}` === key);
-    return listed.length === 0 || !listed.every((text) => own.has(text));
-  });
+    const listed = texts.filter((text) => `alert.${simple(text)}` === alert.key);
+    if (listed.length === 0 || !listed.every((text) => own.has(text))) continue;
+    hidden.add(alert);
+    for (const text of listed) {
+      const drop = own.get(text)!;
+      if (RANK[alert.severity] < RANK[drop.severity]) raised.set(drop, alert.severity);
+    }
+  }
+  return findings
+    .filter((finding) => !hidden.has(finding))
+    .map((finding) => {
+      const severity = raised.get(finding);
+      return severity === undefined ? finding : { ...finding, severity };
+    });
 }
 
 /** Whole-match items go last. */
@@ -156,11 +181,14 @@ function cut(evidence: Evidence, at: Interval | null): Evidence {
   return { ...evidence, series: thin(inside) };
 }
 
-/** Keeps the lowest and highest of each slice, so that short dips and peaks stay visible. */
+/**
+ * Keeps the lowest and highest of each slice, so that short dips and peaks stay visible,
+ * and its first and last, because a value holds until the next one.
+ */
 function thin(series: Series<number>): Series<number> {
   const { t, v } = series;
   if (t.length <= MAX_POINTS) return series;
-  const slices = MAX_POINTS / 2;
+  const slices = MAX_POINTS / 4;
   const out: Series<number> = { t: [], v: [] };
   for (let slice = 0; slice < slices; slice++) {
     const first = Math.floor((slice * t.length) / slices);
@@ -171,7 +199,7 @@ function thin(series: Series<number>): Series<number> {
       if (v[i] < v[low]) low = i;
       if (v[i] > v[high]) high = i;
     }
-    for (const i of low === high ? [low] : [Math.min(low, high), Math.max(low, high)]) {
+    for (const i of [...new Set([first, low, high, next - 1])].sort((a, b) => a - b)) {
       out.t.push(t[i]);
       out.v.push(v[i]);
     }
@@ -215,8 +243,11 @@ function messages({ robot, ds, aligned, alignmentSure, matchMismatch }: Run): st
   }
 
   const enabled = logs.some(({ phases }) => phases !== null && phases.length > 0);
-  if (!enabled && logs.some(({ phases }) => phases !== null)) {
-    out.push("The robot was never enabled in this log, so most checks had nothing to look at.");
+  const never = logs.filter(({ phases }) => phases !== null && phases.length === 0);
+  if (!enabled && never.length > 0) {
+    // "This log" only when every loaded log says so.
+    const where = never.length === logs.length ? "this log" : `the ${never[0].name}`;
+    out.push(`The robot was never enabled in ${where}, so most checks had nothing to look at.`);
   }
   for (const { name, phases } of logs) {
     if (phases === null) {

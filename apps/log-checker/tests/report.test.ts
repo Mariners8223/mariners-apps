@@ -105,7 +105,7 @@ describe("one problem, one item", () => {
       camera(w, "Front Camera", true);
       alerts(w, "Front Camera Disconnected");
       // Printed to the console too, so that copy goes with the alert.
-      w.put("/RealOutputs/Console", "string", 20, "Error at Vision: Front Camera Disconnected");
+      w.put("/RealOutputs/Console", "string", 20, "Error at frc.Vision.periodic(Vision.java:149): Front Camera Disconnected");
     });
     expect(titles(run)).toEqual(["Front Camera disconnected for 5.0 s"]);
   });
@@ -130,17 +130,54 @@ describe("one problem, one item", () => {
     expect(titles(await run(names.slice(0, 3))).filter((t) => t.startsWith("Alert"))).toHaveLength(1);
   });
 
+  test("the drop takes the alert's severity when that is higher", async () => {
+    const run = await robotRun((w) => {
+      // Short drops, so only warnings by themselves.
+      for (const name of ["Camera 0", "Camera 1"]) {
+        w.put(`/Camera/${name}/IsConnected`, "boolean", 0, true);
+        w.put(`/Camera/${name}/IsConnected`, "boolean", 20, false);
+        w.put(`/Camera/${name}/IsConnected`, "boolean", 21, true);
+      }
+      w.put("/RealOutputs/Alerts/errors", "string[]", 20, ["Camera 0 Disconnected", "Camera 1 Disconnected"]);
+    });
+    expect(buildReport(run).items.map((i) => [i.key, i.severity])).toEqual([
+      ["vision.disconnect.Camera 0", "serious"],
+      ["vision.disconnect.Camera 1", "serious"],
+    ]);
+  });
+
+  test("a milder alert does not lower the drop's severity", async () => {
+    const run = await robotRun((w) => {
+      camera(w, "Front Camera", true);
+      alerts(w, "Front Camera Disconnected");
+    });
+    expect(buildReport(run).items.map((i) => i.severity)).toEqual(["serious"]);
+  });
+
+  test("alert lists that cannot be read leave the alerts in the report", () => {
+    const log = vi.spyOn(globalThis.console, "error").mockImplementation(() => {});
+    const robot = {
+      ...empty.robot!,
+      names(): string[] {
+        throw new Error("bad alerts");
+      },
+    };
+    const { items } = report(
+      [finding({ key: "vision.disconnect.Front" }), finding({ key: "alert.Front Disconnected" })],
+      { ...empty, robot },
+    );
+    expect(items).toHaveLength(2);
+    expect(log).toHaveBeenCalledWith(expect.objectContaining({ message: "bad alerts" }));
+    log.mockRestore();
+  });
+
   const alert = finding({ key: "alert.Motor # stalled", severity: "serious", detail: ["kept"] });
   const console = (key: string, count: number) => finding({ key: `console.${key}`, source: "ds", count });
+  const RAISED = "Error at frc.Motor.report(Motor.java:#): ";
 
-  test("a console error that repeats an alert is folded into it", () => {
-    const { items } = report([
-      alert,
-      console("Error at x: Motor # stalled", 2),
-      console("Motor # stalled again", 1),
-      console("Something else", 1),
-    ]);
-    expect(items.map((i) => i.key)).toEqual(["alert.Motor # stalled", "console.Something else"]);
+  test("a console error with exactly an alert's text is folded into it", () => {
+    const { items } = report([alert, console(`${RAISED}Motor # stalled`, 2), console("Motor # stalled\n", 1)]);
+    expect(items.map((i) => i.key)).toEqual(["alert.Motor # stalled"]);
     expect(items[0].detail).toEqual(["kept", "Also in the console 3 times"]);
     expect(items[0].count).toBe(1);
     expect(alert.detail).toEqual(["kept"]);
@@ -149,6 +186,22 @@ describe("one problem, one item", () => {
   test("folded once says 1 time", () => {
     const { items } = report([alert, console("Motor # stalled", 1)]);
     expect(items[0].detail).toContain("Also in the console 1 time");
+  });
+
+  test("a console error that says more than the alert stays", () => {
+    const more = [
+      "java.lang.NullPointerException while handling Motor # stalled",
+      `${RAISED}Motor # stalled again`,
+      "Error at the arm: Motor # stalled",
+    ];
+    const { items } = report([alert, ...more.map((text) => console(text, 1))]);
+    expect(items).toHaveLength(4);
+    expect(items[0].detail).toEqual(["kept"]);
+  });
+
+  test("a one-word alert swallows nothing", () => {
+    const { items } = report([finding({ key: "alert.Error" }), console(`${RAISED}Error reading the gyro`, 1)]);
+    expect(items).toHaveLength(2);
   });
 
   test("an alert printed to the console appears once", async () => {
@@ -218,6 +271,33 @@ describe("evidence", () => {
     expect(items[0].evidence[0].series.t).toEqual([0, 8, 14, 18, 26, 27]);
   });
 
+  test("thinning keeps the value at the window start, the last point and the dip", () => {
+    // 1000 changes from 100 s to 110 s, after one value written long before.
+    const t = [3, ...Array.from({ length: 1000 }, (_, i) => 100 + i / 100)];
+    // The first and last values are not extremes, so only their place keeps them.
+    const v = t.map((_, i) => (i === 0 || i === 1000 ? 11.35 : i === 503 ? 6 : 11 + (i % 7) / 10));
+    const { items } = report([
+      finding({ key: "a", at: at(102, 108), evidence: [{ label: "x", unit: "V", series: { t, v } }] }),
+    ]);
+    const out = items[0].evidence[0].series;
+    expect(out.t.length).toBeLessThanOrEqual(400);
+    expect([out.t[0], out.v[0]]).toEqual([97, 11.35]);
+    expect([out.t.at(-1), out.v.at(-1)]).toEqual([t.at(-1), v.at(-1)]);
+    expect(out.v[out.t.indexOf(t[503])]).toBe(6);
+    expect(out.t).toEqual([...new Set(out.t)].sort((a, b) => a - b));
+  });
+
+  test("thinning keeps what each slice ends on, which holds until the next change", () => {
+    const t = Array.from({ length: 1000 }, (_, i) => i);
+    // Every ten points: lowest and highest in the middle, another value at the end.
+    const v = t.map((i) => (i % 10 === 3 ? 0 : i % 10 === 4 ? 9 : i % 10 === 9 ? 7 : 5));
+    const { items } = report([finding({ key: "a", at: null, evidence: [{ label: "x", unit: "", series: { t, v } }] })]);
+    const out = items[0].evidence[0].series;
+    expect(out.t.slice(0, 4)).toEqual([0, 3, 4, 9]);
+    expect(out.v.slice(0, 4)).toEqual([5, 0, 9, 7]);
+    expect(out.t).toHaveLength(400);
+  });
+
   test("at most 400 points, keeping dips and peaks", () => {
     const t = Array.from({ length: 5000 }, (_, i) => i / 100);
     const v = t.map((_, i) => (i === 1234 ? -7 : i === 4321 ? 99 : i % 3));
@@ -263,7 +343,10 @@ describe("checks", () => {
 
   test("every check is run by default", () => {
     expect(new Set(allChecks.map((c) => c.id)).size).toBe(10);
-    expect(allChecks).toHaveLength(10);
+    const runs = allChecks.map((check) => vi.spyOn(check, "run"));
+    buildReport(empty);
+    for (const run of runs) expect(run).toHaveBeenCalledOnce();
+    vi.restoreAllMocks();
   });
 });
 
@@ -312,6 +395,16 @@ describe("messages", () => {
       "The robot log never shows the robot enabled, so checks that need that had nothing to look at.",
     );
     expect(messages(run)).not.toContain(NEVER);
+  });
+
+  test("never enabled in one log while the other does not say names the log", async () => {
+    const run = await bothRuns(robotLog(undefined, []), dsLog());
+    // Without a shared moment the clocks are not lined up, which is another message.
+    const lined = { ...run, aligned: true, alignmentSure: true };
+    expect(messages({ ...lined, ds: { ...run.ds!, phases: null } })).toEqual([
+      "The robot was never enabled in the robot log, so most checks had nothing to look at.",
+      "The Driver Station log doesn't say when the robot was enabled, so most checks could not run.",
+    ]);
   });
 
   test("no enabled data", async () => {

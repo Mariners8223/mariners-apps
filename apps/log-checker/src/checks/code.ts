@@ -19,7 +19,7 @@ const NI_ERROR = /^(error|error at)\b|exception/i;
 const STACK_LINE = /^\s*(at\s|Caused by|\.\.\. \d+ more)/;
 const ROBOT_ERROR = /Error at|Exception/;
 /** Where an error was raised. Left out of titles so that what went wrong is what shows. */
-const RAISED_AT = /^Error at [^\n]*?\):\s+/i;
+export const RAISED_AT = /^Error at [^\n]*?\):\s+/i;
 /** How much of a long text a title shows. */
 const TITLE_CHARS = 100;
 /** How many different texts to list when grouped messages differ. */
