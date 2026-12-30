@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, test } from "vitest";
-import { oddDsLog, oddRobotLog } from "./support/match.ts";
+import { healthyRobotLog, oddDsLog, oddRobotLog } from "./support/match.ts";
 
 const SCRIPT = fileURLToPath(new URL("../scripts/check-logs.ts", import.meta.url));
 const folder = mkdtempSync(join(tmpdir(), "check-logs-"));
@@ -39,6 +39,20 @@ describe("check-logs", () => {
     expect(text).toContain("    6 times, first one shown\n");
     expect(text).toContain("    Happened within 2 s of: ");
     expect(text).toMatch(/Could not check\n(  .*\n)*?  Power board: /);
+  });
+
+  test("a grouped item lists all its texts, and notes are explained", () => {
+    const path = join(folder, "alerts.txt");
+    writeFileSync(path, healthyRobotLog((w) => {
+      w.put("/RealOutputs/Alerts/warnings", "string[]", 0, ["Camera Disconnected"]);
+      w.put("/RealOutputs/Alerts/warnings", "string[]", 8, []);
+      w.put("/RealOutputs/Alerts/errors", "string[]", 50, [1, 2, 3, 4, 5].map((n) => `CAN device ${n} not found`));
+    }));
+    const { text } = run([path]);
+    rmSync(path);
+    expect(text).toContain("    CAN device 5 not found\n");
+    expect(text).toContain("NOTE  Disabled  Code  Alert: Camera Disconnected\n");
+    expect(text).toContain("A note is something small");
   });
 
   test("a folder has each robot log in it checked on its own", () => {

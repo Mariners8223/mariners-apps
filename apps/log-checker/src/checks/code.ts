@@ -1,8 +1,9 @@
 import type { Limits } from "../limits.ts";
-import { type Series, valueAt } from "../model.ts";
+import { type Series, type Value, valueAt } from "../model.ts";
 import type { Run, Source } from "../run/load.ts";
 import { type Interval, phaseLabel } from "../run/phases.ts";
 import { countedDrops, HAS_TCP } from "./connection.ts";
+import { firstEnable } from "./coverage.ts";
 import { format } from "./format.ts";
 import { notRecorded } from "./reasons.ts";
 import { flags, numbers, partFinder, shares, spans, stretches, without } from "./spans.ts";
@@ -13,7 +14,9 @@ const CODE_READY = "DS:/Dscomm/Status/Robot/HasUserCodeReady";
 const NI_EVENTS = "DSEvents";
 const ROBOT_CONSOLE = "RealOutputs/Console";
 const CYCLE = ["RealOutputs/LoggedRobot/FullCycleMS", "RealOutputs/LoggedOpModeRobot/FullCycleMS"];
-const ALERTS = /^RealOutputs\/(?:Alerts|AlertGroups\/.+)\/(errors|warnings)$/i;
+const ALERTS = /^RealOutputs\/(.+)\/(errors|warnings)$/i;
+/** Where AdvantageKit puts alerts. Until 2026 a group has a name of its own and only its type says what it is. */
+const ALERT_GROUP = /^(Alerts|AlertGroups\/.+)$/i;
 /** From memory of how the older Driver Station writes errors; no real log was available to confirm it. */
 const NI_ERROR = /^(error|error at)\b|exception/i;
 /** Lines of a stack trace that belong to the error above them. */
@@ -23,6 +26,10 @@ const ROBOT_ERROR = /Error at|Exception/;
 const OVERRUN = /loop overrun|Loop time of \S+ overrun/g;
 /** Where an error was raised. Left out of titles so that what went wrong is what shows. */
 export const RAISED_AT = /^Error at [^\n]*?\):\s+/i;
+/** What Java puts before the text of a crash. The crash record itself may leave it out. */
+const UNHANDLED = /^(error\s+)?unhandled exception:\s*/i;
+/** Comes at the start, but means that the whole run is not saved. */
+const NEVER_A_NOTE = /failed to open output log file/i;
 /** How much of a long text a title shows. */
 const TITLE_CHARS = 100;
 /** How many different texts to list when grouped messages differ. */
@@ -97,7 +104,7 @@ export const codeCheck: Check = {
       const [first] = messages;
       finding.title = "Robot code crashed";
       finding.at = { start: first.t, end: first.t };
-      finding.detail = different(messages.map(({ text }) => text));
+      Object.assign(finding, listed(messages.map(({ text }) => text)));
       if (first.location) finding.detail.push(`At ${first.location}`);
       if (longest !== null) finding.detail.push(`The code was also not ready while enabled${lasted}`);
     }
@@ -139,8 +146,9 @@ export const loopsCheck: Check = {
       part.hit++;
       slow.push({ t, ms: series.v[i] });
     });
+    if (enabled === 0) return skip("No loop times were recorded while the robot was enabled");
     const share = slow.length / enabled;
-    if (slow.length === 0 || share <= loops.slowShare) return { findings: [], skipped: [] };
+    if (share <= loops.slowShare) return { findings: [], skipped: [] };
     const worst = slow.reduce((a, b) => (b.ms > a.ms ? b : a));
     const finding: Finding = {
       key: "code.loops",
@@ -170,42 +178,51 @@ interface Shown extends Interval {
 export const alertsCheck: Check = {
   id: "alerts",
   group: "code",
-  run({ robot }: Run): CheckResult {
+  run(run: Run): CheckResult {
+    const { robot } = run;
     const skip = (why: string): CheckResult => ({
       findings: [],
       skipped: [{ group: "code", what: "Your code's alerts", why }],
     });
     if (robot === null) return skip("Needs an AdvantageKit log");
-    const fields = robot.names("RealOutputs/Alert").filter((name) => ALERTS.test(name));
+    const fields = alertFields(robot);
     if (fields.length === 0) return skip("The log has no alert lists; they only exist if the code made an alert");
 
     // Over the whole log: a crash, and what led to it, ends the enabled state.
     const texts = new Map<string, Shown[]>();
     for (const field of fields) {
-      const error = ALERTS.exec(field)![1].toLowerCase() === "errors";
+      const error = ALERTS.exec(field)![2].toLowerCase() === "errors";
       for (const [text, periods] of shownPeriods(robot, field)) {
         texts.set(text, [...(texts.get(text) ?? []), ...periods.map((period) => ({ ...period, error }))]);
       }
     }
 
+    // Much is not ready yet while a robot starts up, so what was gone by the first enable is only a note.
+    const enable = firstEnable(run, "robot") ?? -Infinity;
     const findings = [...groupBy([...texts], ([text]) => text)].map(([key, members]): Finding => {
-      // One text in several lists at once has appeared once.
-      const appearances = members.flatMap(([, periods]) => merge(periods));
+      const appearances = (which: (period: Shown) => boolean) =>
+        // One text in several lists at once has appeared once.
+        members.flatMap(([, periods]) => merge(periods.filter(which)));
+      const all = appearances(() => true);
+      const isLate = all.some(({ end }) => end > enable);
+      const counts = ({ end }: Shown) => !isLate || end > enable;
       // Only the time as an error, not all of an appearance that was a warning for a while.
-      const errors = members.flatMap(([, periods]) => merge(periods.filter(({ error }) => error)));
-      const worst = (errors.length > 0 ? errors : appearances).reduce((a, b) =>
+      const errors = appearances((period) => period.error && counts(period));
+      const worst = (errors.length > 0 ? errors : appearances(counts)).reduce((a, b) =>
         b.end - b.start > a.end - a.start ? b : a,
       );
-      const all = members.map(([text]) => text);
+      const names = members.map(([text]) => text);
+      const { detail, ...rest } = fullTexts(names, cut(names[0]));
       return {
         key: `alert.${key}`,
         group: "code",
-        severity: errors.length > 0 ? "serious" : "warning",
+        severity: !isLate ? "note" : errors.length > 0 ? "serious" : "warning",
         source: "robot",
-        title: `Alert: ${cut(all[0])}`,
-        detail: fullTexts(all, cut(all[0])),
+        title: `Alert: ${cut(names[0])}`,
+        detail: isLate ? detail : [...detail, "It was gone before the robot was first enabled"],
+        ...rest,
         at: { start: worst.start, end: worst.end },
-        count: appearances.length,
+        count: all.length,
         evidence: [],
       };
     });
@@ -213,10 +230,18 @@ export const alertsCheck: Check = {
   },
 };
 
+/** The lists of errors and warnings that hold alerts. */
+function alertFields(robot: Source): string[] {
+  return robot.names("RealOutputs/").filter((name) => {
+    const group = ALERTS.exec(name)?.[1];
+    if (group === undefined) return false;
+    return ALERT_GROUP.test(group) || robot.find(`RealOutputs/${group}/.type`)?.v[0] === "Alerts";
+  });
+}
+
 /** Every text the robot code's alert lists ever held. */
 export function alertTexts(robot: Source): string[] {
-  const fields = robot.names("RealOutputs/Alert").filter((name) => ALERTS.test(name));
-  return [...new Set(fields.flatMap((field) => [...shownPeriods(robot, field).keys()]))];
+  return [...new Set(alertFields(robot).flatMap((field) => [...shownPeriods(robot, field).keys()]))];
 }
 
 /** When each text was in a list of alerts. */
@@ -255,61 +280,93 @@ export const consoleCheck: Check = {
   run(run: Run, { linkSec }: Limits): CheckResult {
     const { robot, ds } = run;
     const skipped: Skipped[] = [];
-    let source: Finding["source"] = "ds";
-    let messages: Message[];
-    let crashes: Message[] = [];
-    if (ds !== null && (ds.names(CONSOLE).length > 0 || ds.find(NI_EVENTS))) {
-      messages = dsErrors(ds);
-      crashes = crashMessages(ds);
-      if (ds.find(`${CONSOLE}ErrorInfo/Details`) && !ds.find(`${CONSOLE}ErrorInfo/IsError`)) {
-        const why = "The Driver Station log does not record which messages are errors";
-        skipped.push({ group: "code", what: "Console errors", why });
-      }
-    } else if (robot?.find(ROBOT_CONSOLE)) {
-      source = "robot";
-      messages = robotErrors(robot);
-    } else {
-      return {
-        findings: [],
-        skipped: [{ group: "code", what: "Console errors", why: notRecorded(run, "console messages") }],
-      };
+    const skip = (why: string) => skipped.push({ group: "code", what: "Console errors", why });
+    const inDs = ds !== null && (ds.names(CONSOLE).length > 0 || ds.find(NI_EVENTS) !== null);
+    if (!inDs && !robot?.find(ROBOT_CONSOLE)) {
+      skip(notRecorded(run, "console messages"));
+      return { findings: [], skipped };
+    }
+    if (ds?.find(`${CONSOLE}ErrorInfo/Details`) && !ds.find(`${CONSOLE}ErrorInfo/IsError`)) {
+      skip("The Driver Station log does not record which messages are errors");
     }
 
-    // A crash is reported as one already.
-    const crashed = crashes.map(({ t, text }) => ({ t, text: simple(text) })).filter(({ text }) => text !== "");
-    const others = messages.filter(({ t, text }) => {
-      const mine = simple(text);
-      return !crashed.some(
-        (crash) => Math.abs(crash.t - t) <= linkSec && (mine.includes(crash.text) || crash.text.includes(mine)),
-      );
-    });
+    // A crash is reported as one already. The other log prints it too, at nearly the same time.
+    const crashes = ds === null ? [] : crashMessages(ds).map(({ t, text }) => ({ t, text: essence(text) }));
+    const isCrash = ({ t, text }: Message) =>
+      crashes.some((crash) => Math.abs(crash.t - t) <= linkSec && crash.text !== "" && crash.text === essence(text));
 
-    const findings = [...groupBy(others, ({ text }) => text)].map(([key, members]): Finding => {
-      const [first] = members;
-      const title = cut(first.text.replace(RAISED_AT, ""));
-      return {
-        key: `console.${key}`,
-        group: "code",
-        severity: "warning",
-        source,
-        title: `Console error: ${title}`,
-        detail: fullTexts(members.map(({ text }) => text), title),
-        at: { start: first.t, end: first.t },
-        count: members.length,
-        evidence: [],
-      };
-    });
+    // Both logs, because each can miss messages that the other has.
+    const fromDs = ds === null ? [] : dsErrors(ds).filter((message) => !isCrash(message));
+    const fromRobot = robot === null ? [] : robotErrors(robot).filter((message) => !run.aligned || !isCrash(message));
+    // The robot log is read by line, so there a message is only the first line of the one in the DS log.
+    const known = new Map(fromDs.map(({ text }) => [essence(text), withoutPlace(text)]));
+    const findings = [
+      ...consoleFindings(fromDs, "ds", run, withoutPlace),
+      // The same key as in the DS log makes the two one item in the report.
+      ...consoleFindings(fromRobot, "robot", run, (text) => known.get(essence(text)) ?? withoutPlace(text)),
+    ];
     return { findings, skipped };
   },
 };
 
+function consoleFindings(
+  messages: Message[],
+  source: Finding["source"],
+  run: Run,
+  keyText: (text: string) => string,
+): Finding[] {
+  const enable = firstEnable(run, source) ?? -Infinity;
+  return [...groupBy(messages, ({ text }) => keyText(text))].map(([key, members]): Finding => {
+    const late = members.filter(({ t, text }) => t >= enable || NEVER_A_NOTE.test(text));
+    const early = members.length - late.length;
+    const [first] = late.length > 0 ? late : members;
+    const title = cut(withoutPlace(first.text));
+    const { detail, ...rest } = fullTexts(members.map(({ text }) => text), title);
+    return {
+      key: `console.${key}`,
+      group: "code",
+      severity: late.length > 0 ? "warning" : "note",
+      source,
+      title: `Console error: ${title}`,
+      detail: late.length > 0 ? detail : [...detail, "It only came before the robot was first enabled"],
+      ...rest,
+      at: { start: first.t, end: first.t },
+      count: members.length,
+      ...(late.length > 0 && early > 0 && {
+        countText: `${members.length} times, ${early} of them before the robot was first enabled`,
+      }),
+      evidence: [],
+    };
+  });
+}
+
+/** Leaves out where an error was raised: only one of the two logs may say it. */
+function withoutPlace(text: string): string {
+  return text.trim().replace(RAISED_AT, "");
+}
+
+/** What two messages about the same problem share, however each log writes it. */
+function essence(text: string): string {
+  const [line] = withoutPlace(text).replace(UNHANDLED, "").split("\n");
+  return simple(line).trim();
+}
+
 /** The errors in the DS log: 2027 marks them, the older one only words them. */
 function dsErrors(ds: Source): Message[] {
-  const isError = ds.find(`${CONSOLE}ErrorInfo/IsError`);
-  const marked = records(ds.find(`${CONSOLE}ErrorInfo/Details`)).filter(
-    ({ t }) => isError !== null && valueAt(isError, t) === true,
-  );
+  const details = ds.find(`${CONSOLE}ErrorInfo/Details`);
+  const isError = besides(details, ds.find(`${CONSOLE}ErrorInfo/IsError`));
+  const marked = records(details).filter(({ i, t }) => isError(i, t) === true);
   return [...marked, ...records(ds.find(NI_EVENTS)).filter(({ text }) => NI_ERROR.test(text))];
+}
+
+/**
+ * Reads another part of record `i` of `series`. By number where each record has both, because two
+ * messages can carry the same time. Otherwise the value in force.
+ */
+function besides(series: Series | null, other: Series | null): (i: number, t: number) => Value | undefined {
+  if (series === null || other === null) return () => undefined;
+  const paired = series.t.length === other.t.length && series.t.every((t, i) => t === other.t[i]);
+  return (i, t) => (paired ? other.v[i] : valueAt(other, t));
 }
 
 function robotErrors(robot: Source): Message[] {
@@ -323,17 +380,18 @@ function robotErrors(robot: Source): Message[] {
 }
 
 /** In the DS log each record is one message, also when the text repeats. */
-function records(series: Series | null): Message[] {
+function records(series: Series | null): (Message & { i: number })[] {
   if (series === null) return [];
-  return series.v.flatMap((v, i) => (typeof v === "string" && v !== "" ? [{ t: series.t[i], text: v }] : []));
+  return series.v.flatMap((v, i) => (typeof v === "string" && v !== "" ? [{ t: series.t[i], text: v, i }] : []));
 }
 
 /** What says the robot code stopped, in order. */
 function crashMessages(ds: Source): Message[] {
   const info = `${CONSOLE}ProgramCrashInfo/`;
-  const location = ds.find(`${info}Location`);
-  const first = records(ds.find(`${info}Details`)).map((message) => {
-    const at = location && valueAt(location, message.t);
+  const details = ds.find(`${info}Details`);
+  const location = besides(details, ds.find(`${info}Location`));
+  const first = records(details).map((message) => {
+    const at = location(message.i, message.t);
     return typeof at === "string" && at !== "" ? { ...message, location: at } : message;
   });
   const old = records(ds.find(NI_EVENTS)).filter(
@@ -377,15 +435,15 @@ function cut(text: string): string {
   return line === text.trim() ? line : `${line}...`;
 }
 
-function different(texts: string[]): string[] {
+/** The different texts: a few for the list, and all of them for the opened item when there are more. */
+function listed(texts: string[]): Pick<Finding, "detail" | "allTexts"> {
   const all = [...new Set(texts)];
-  const out = all.slice(0, LISTED);
-  if (all.length > LISTED) out.push(`and ${all.length - LISTED} more`);
-  return out;
+  if (all.length <= LISTED) return { detail: all };
+  return { detail: [...all.slice(0, LISTED), `and ${all.length - LISTED} more`], allTexts: all };
 }
 
 /** What the title leaves out: the different texts, or the whole of a cut one. */
-function fullTexts(texts: string[], shown: string): string[] {
-  const all = different(texts);
-  return all.length === 1 && all[0] === shown ? [] : all;
+function fullTexts(texts: string[], shown: string): Pick<Finding, "detail" | "allTexts"> {
+  const all = listed(texts);
+  return all.detail.length === 1 && all.detail[0] === shown ? { detail: [] } : all;
 }

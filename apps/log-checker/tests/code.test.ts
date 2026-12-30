@@ -1,8 +1,10 @@
 import { describe, expect, test } from "vitest";
-import { alertsCheck, codeCheck, consoleCheck, loopsCheck } from "../src/checks/code.ts";
+import { alertsCheck, alertTexts, codeCheck, consoleCheck, loopsCheck } from "../src/checks/code.ts";
 import { connectionCheck } from "../src/checks/connection.ts";
 import { limits } from "../src/limits.ts";
+import { buildReport } from "../src/report.ts";
 import { loadRun } from "../src/run/load.ts";
+import type { Phase } from "../src/run/phases.ts";
 import { dsevents, dslog, event, record } from "./support/niWriter.ts";
 import { dsLog, dsRun, robotLog, robotRun } from "./support/runs.ts";
 import type { WpilogWriter } from "./support/wpilogWriter.ts";
@@ -263,6 +265,14 @@ describe("slow loops", () => {
     expect(loopsCheck.run(run, limits).skipped[0].why).toMatch(/has 1 loop overrun warning$/);
   });
 
+  test("loop times only while disabled are listed as skipped", async () => {
+    const run = await robotRun((w) => cycle(w, 1, 900));
+    expect(loopsCheck.run(run, limits)).toEqual({
+      findings: [],
+      skipped: [{ group: "code", what: "Slow loops", why: "No loop times were recorded while the robot was enabled" }],
+    });
+  });
+
   test("no loop times are listed as skipped", async () => {
     expect(loopsCheck.run(await robotRun(() => {}), limits).skipped).toMatchObject([{ what: "Slow loops" }]);
   });
@@ -273,7 +283,7 @@ describe("alerts", () => {
 
   test("errors alert is serious, warnings alert warns, infos is ignored", async () => {
     const { findings } = await check((w) => {
-      alerts(w, "Alerts/errors", 1, ["Gyro gone"]);
+      alerts(w, "Alerts/errors", 11, ["Gyro gone"]);
       alerts(w, "AlertGroups/Vision/warnings", 70, ["Camera slow"]);
       alerts(w, "Alerts/infos", 1, ["Hello"]);
     });
@@ -320,6 +330,76 @@ describe("alerts", () => {
     expect(findings).toHaveLength(1);
   });
 
+  /** Enabled from 10 s on. The alert is on during `periods`. */
+  const shownFor = (list: "errors" | "warnings", ...periods: [number, number][]) => (w: WpilogWriter) => {
+    for (const [from, to] of periods) {
+      alerts(w, `Alerts/${list}`, from, ["Camera Disconnected"]);
+      alerts(w, `Alerts/${list}`, to, []);
+    }
+  };
+  const GONE = "It was gone before the robot was first enabled";
+
+  test.each(["errors", "warnings"] as const)("%s that cleared before the first enable are a note", async (list) => {
+    const { findings } = await check(shownFor(list, [0, 8]));
+    expect(findings).toMatchObject([{ severity: "note", detail: [GONE], at: { start: 0, end: 8 } }]);
+  });
+
+  test("an alert still on at the enable, or on again later, keeps its severity", async () => {
+    expect((await check(shownFor("errors", [0, 10.5]))).findings).toMatchObject([{ severity: "serious", detail: [] }]);
+    // The time shown is one that earned the severity, not the longer one at the start.
+    expect((await check(shownFor("warnings", [0, 8], [20, 22]))).findings).toMatchObject([
+      { severity: "warning", count: 2, detail: [], at: { start: 20, end: 22 } },
+    ]);
+  });
+
+  test("an error at the start that is only a warning later is a warning", async () => {
+    const { findings } = await check((w) => {
+      shownFor("errors", [0, 8])(w);
+      shownFor("warnings", [20, 22])(w);
+    });
+    expect(findings).toMatchObject([{ severity: "warning", at: { start: 20, end: 22 } }]);
+  });
+
+  test("without any enable an alert keeps its severity", async () => {
+    const run = await robotRun(shownFor("errors", [0, 8]), []);
+    expect(alertsCheck.run(run, limits).findings).toMatchObject([{ severity: "serious" }]);
+  });
+
+  test("after a restart during a match, the first enable is the one in the DS log", async () => {
+    const auto: Phase = { start: 10, end: 25, mode: "auto" };
+    // The robot log starts 60 s into the match and hears that it is enabled after 5 s.
+    const files = [
+      { name: "r.wpilog", data: robotLog(shownFor("warnings", [0, 4]), [{ start: 5, end: 103, mode: "teleop" }]) },
+      { name: "d.wpilog", data: dsLog(undefined, [auto, { start: 65, end: 163, mode: "teleop" }]) },
+    ];
+    const { run } = await loadRun(files);
+    expect(run.aligned).toBe(true);
+    expect(alertsCheck.run(run, limits).findings).toMatchObject([{ severity: "warning" }]);
+  });
+
+  test("groups up to 2026 are read when they say they hold alerts", async () => {
+    const { findings } = await check((w) => {
+      alerts(w, "Alerts/errors", 0, []);
+      w.put("/RealOutputs/PhotonAlerts/.type", "string", 0, "Alerts");
+      alerts(w, "PhotonAlerts/errors", 20, ["Camera not found"]);
+      alerts(w, "Something/errors", 20, ["Not an alert"]);
+    });
+    expect(findings).toMatchObject([{ key: "alert.Camera not found", severity: "serious" }]);
+    expect(findings).toHaveLength(1);
+    const run = await robotRun((w) => {
+      w.put("/RealOutputs/PhotonAlerts/.type", "string", 0, "Alerts");
+      alerts(w, "PhotonAlerts/warnings", 20, ["Front Disconnected"]);
+    });
+    expect(alertTexts(run.robot!)).toEqual(["Front Disconnected"]);
+  });
+
+  test("the list shows three texts of a group, the opened item all of them", async () => {
+    const all = [1, 2, 3, 4, 5, 6, 7].map((n) => `CAN device ${n} not found`);
+    const { findings } = await check((w) => alerts(w, "Alerts/errors", 15, all));
+    expect(findings).toMatchObject([{ detail: [...all.slice(0, 3), "and 4 more"], allTexts: all }]);
+    expect((await check((w) => alerts(w, "Alerts/errors", 15, all.slice(0, 3)))).findings[0].allTexts).toBeUndefined();
+  });
+
   test("a log without alert lists is skipped", async () => {
     expect((await check(() => {})).skipped).toMatchObject([{ group: "code", what: "Your code's alerts" }]);
     expect((await dsRunAlerts()).skipped).toMatchObject([{ why: "Needs an AdvantageKit log" }]);
@@ -345,6 +425,40 @@ describe("console errors", () => {
     expect(findings[0].title.length).toBeLessThan(120);
     expect(findings[0].title).toContain("...");
     expect(findings[0].detail).toEqual([`${long}\nsecond line`]);
+  });
+
+  test("an error that the crash text only mentions is still reported", async () => {
+    const { findings } = await check((w) => {
+      error(w, 29, "CAN timeout");
+      crash(w, 30, "java.lang.IllegalStateException: arm lost after CAN timeout");
+      error(w, 30, "Error at frc.Robot.x(Robot.java:3): Unhandled exception: java.lang.IllegalStateException: arm lost after CAN timeout\n\tat y");
+    });
+    expect(findings).toMatchObject([{ title: "Console error: CAN timeout" }]);
+    expect(findings).toHaveLength(1);
+  });
+
+  test("two messages at the same moment each keep their own error mark", async () => {
+    const { findings } = await check((w) => {
+      error(w, 30, "Elevator motor gone");
+      error(w, 30, "just a warning", false);
+    });
+    expect(findings).toMatchObject([{ title: "Console error: Elevator motor gone" }]);
+    expect(findings).toHaveLength(1);
+  });
+
+  test("errors only before the first enable are a note, but a log that could not be saved is not", async () => {
+    const { findings } = await check((w) => {
+      error(w, 2, "Radio is slow");
+      error(w, 3, "[AdvantageKit] Failed to open output log file.");
+      error(w, 4, "Motor 1 busy");
+      error(w, 20, "Motor 2 busy");
+      error(w, 21, "Motor 3 busy");
+    });
+    expect(findings).toMatchObject([
+      { severity: "note", detail: ["It only came before the robot was first enabled"] },
+      { severity: "warning", at: { start: 3, end: 3 } },
+      { severity: "warning", at: { start: 20, end: 20 }, countText: "3 times, 1 of them before the robot was first enabled" },
+    ]);
   });
 
   test("a crash text is not reported twice", async () => {
@@ -404,24 +518,51 @@ describe("console errors", () => {
       "\t... 3 more",
       "Warning at y: slow",
     ].join("\n");
-    const run = await robotRun((w) => consoleText(w, 1, trace));
+    const run = await robotRun((w) => consoleText(w, 11, trace));
     expect(consoleCheck.run(run, limits).findings).toMatchObject([
       {
         source: "robot",
         title: "Console error: Failed to open the file",
         detail: ["Error at frc.Robot.x(Robot.java:3): Failed to open the file"],
         count: 1,
-        at: { start: 1, end: 1 },
+        at: { start: 11, end: 11 },
       },
     ]);
   });
 
-  test("the DS log wins when it has console data, else the robot log is used", async () => {
-    const robot = { name: "r.wpilog", data: robotLog((w) => consoleText(w, 1, "java.lang.Exception: robot side")) };
-    const both = async (build: (w: WpilogWriter) => void) =>
-      consoleCheck.run((await loadRun([robot, { name: "d.wpilog", data: dsLog(build) }])).run, limits).findings;
-    expect(await both((w) => error(w, 15, "ds side"))).toMatchObject([{ source: "ds" }]);
-    expect(await both(() => {})).toMatchObject([{ source: "robot" }]);
+  describe("with both logs", () => {
+    const RAISED = "Error at frc.robot.X.y(X.java:3): ";
+    const both = async (robot: (w: WpilogWriter) => void, ds: (w: WpilogWriter) => void, match = 1) => {
+      const files = [
+        { name: "r.wpilog", data: robotLog((w) => (w.put("/DriverStation/MatchNumber", "int64", 0, 1), robot(w))) },
+        { name: "d.wpilog", data: dsLog((w) => (w.put("DS:/Dscomm/Control/Robot/MatchInfo/MatchNumber", "int64", 0, match), ds(w))) },
+      ];
+      return buildReport((await loadRun(files)).run, [consoleCheck, codeCheck]).items;
+    };
+
+    test("an error that only the robot log has stays when a DS log is added", async () => {
+      const own = (w: WpilogWriter) => consoleText(w, 30, `${RAISED}Elevator sensor gone`);
+      const expected = [{ source: "robot", title: "Console error: Elevator sensor gone" }];
+      expect(await both(own, (w) => error(w, 15, "hi", false))).toMatchObject(expected);
+      expect(await both(own, (w) => error(w, 15, "hi", false), 2)).toMatchObject(expected);
+    });
+
+    test("the same text in both is one item, also with its stack trace in the DS log", async () => {
+      const items = await both(
+        (w) => [30, 40].forEach((t) => consoleText(w, t, `${RAISED}Sensor 3 gone\n\tat frc.robot.X.y(X.java:3)\n`)),
+        (w) => error(w, 30, "Sensor 3 gone\n\tat frc.robot.X.y(X.java:3)"),
+      );
+      expect(items).toMatchObject([{ source: "ds", count: 2 }]);
+      expect(items).toHaveLength(1);
+    });
+
+    test("a crash printed in the robot log is part of the crash", async () => {
+      const items = await both(
+        (w) => consoleText(w, 30.2, `${RAISED}Unhandled exception: java.lang.Error: boom\n\tat x`),
+        (w) => crash(w, 30, "java.lang.Error: boom"),
+      );
+      expect(items.map(({ key }) => key)).toEqual(["code.crash"]);
+    });
   });
 
   test("no console anywhere is skipped", async () => {

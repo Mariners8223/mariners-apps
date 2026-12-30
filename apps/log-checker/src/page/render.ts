@@ -18,6 +18,8 @@ export const GROUPS: Record<Group, string> = {
   drive: "Drive",
 };
 export const LOG_NAMES = { robot: "Robot log", ds: "Driver Station log" };
+export const NOTE_HELP =
+  "A note is something small, like an alert that was gone before the robot was first enabled. It is often normal.";
 /** A longer line than this goes in the opened item, not in the list. */
 const SHORT_CHARS = 120;
 
@@ -76,6 +78,7 @@ export function renderReport(root: HTMLElement, report: Report | null) {
   root.replaceChildren(
     ...messages.map((message) => el("p", { className: "message-box" }, message)),
     counts(report),
+    ...(items.some(({ severity }) => severity === "note") ? [el("p", { className: "label" }, NOTE_HELP)] : []),
     ...(items.length > 0 ? list(report) : [nothingOdd()]),
     couldNotCheck(report),
   );
@@ -226,7 +229,12 @@ function row(item: ReportItem, { aligned }: Report): HTMLLIElement {
 
 function body(item: ReportItem, long: string[]): HTMLElement[] {
   const out: HTMLElement[] = [];
-  if (long.length > 0) {
+  if (item.allTexts !== undefined) {
+    out.push(
+      el("p", { className: "label" }, `All ${item.allTexts.length} texts from the log:`),
+      el("pre", { tabIndex: 0, ariaLabel: "All texts from the log" }, item.allTexts.join("\n")),
+    );
+  } else if (long.length > 0) {
     out.push(
       el("p", { className: "label" }, "The full text from the log:"),
       el("pre", { tabIndex: 0, ariaLabel: "Full text from the log" }, long.join("\n\n")),

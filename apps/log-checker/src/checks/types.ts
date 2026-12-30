@@ -22,13 +22,20 @@ export interface Evidence {
 }
 
 export interface Finding {
-  /** The problem, like "can.usage.0". The same key means the same problem. */
+  /**
+   * The problem, like "can.usage.0". The same key means the same problem.
+   *
+   * `report.ts` finds the keys that start with "alert.", "console." and "vision.disconnect.", to show
+   * a problem once when it is in several of them. Renaming one of these breaks that without an error.
+   */
   key: string;
   group: Group;
   severity: Severity;
   source: "robot" | "ds";
   title: string;
   detail: string[];
+  /** Every different text from the log, when `detail` lists only some of them. */
+  allTexts?: string[];
   /** The worst case. Null: the whole match. */
   at: Interval | null;
   /** How many times it happened. */

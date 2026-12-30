@@ -1,7 +1,7 @@
 /** Prints what the page shows, for logs on disk. See the README for how to run it. */
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join, relative, resolve } from "node:path";
-import { countsText, GROUPS, howOften, LOG_NAMES, SEVERITIES } from "../src/page/render.ts";
+import { countsText, GROUPS, howOften, LOG_NAMES, NOTE_HELP, SEVERITIES } from "../src/page/render.ts";
 import { buildReport, type Report } from "../src/report.ts";
 import { type FileStatus, type InputFile, loadRun } from "../src/run/load.ts";
 
@@ -85,12 +85,15 @@ function show(files: FileStatus[], report: Report): boolean {
     console.log("\nNothing odd found in what could be checked");
     console.log("This does not mean the robot is healthy. The list below shows what could not be checked.");
   }
+  if (items.some(({ severity }) => severity === "note")) console.log(NOTE_HELP);
   for (const item of items) {
-    const { severity, when, group, source, title, detail, related, count } = item;
+    const { severity, when, group, source, title, detail, allTexts, related, count } = item;
     // Two clocks in one list: the same time in each log is then a different moment.
     const log = aligned ? [] : [LOG_NAMES[source]];
     console.log(`\n${[SEVERITIES[severity].name.toUpperCase(), when, ...log, GROUPS[group], title].join("  ")}`);
-    const lines = [...detail, ...(count > 1 ? [howOften(item)] : []), ...related.map(({ text }) => text)];
+    // Nothing can be opened here, so the page's shorter list would hide the rest.
+    const all = allTexts === undefined ? [] : [`All ${allTexts.length} texts from the log:`, ...allTexts];
+    const lines = [...detail, ...all, ...(count > 1 ? [howOften(item)] : []), ...related.map(({ text }) => text)];
     for (const line of lines) console.log(`    ${line.replaceAll("\n", "\n    ")}`);
   }
 

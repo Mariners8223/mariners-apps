@@ -427,6 +427,26 @@ describe("what it says", () => {
     expect((await late.locator("tbody tr").allInnerTexts()).at(-1)).toMatch(/^-3\.02 s\s+The Driver Station log ends here$/);
   });
 
+  test("notes are explained, and an opened item lists every text of its group", async () => {
+    const data = healthyRobotLog((w) => {
+      w.put("/RealOutputs/Alerts/warnings", "string[]", 0, ["Front Camera Disconnected"]);
+      w.put("/RealOutputs/Alerts/warnings", "string[]", 8, []);
+      w.put("/RealOutputs/Alerts/errors", "string[]", 50, [1, 2, 3, 4, 5, 6, 7].map((n) => `CAN device ${n} not found`));
+    });
+    await drop([{ name: "robot.wpilog", data }]);
+    const group = item("CAN device 1");
+    expect(await group.innerText()).toContain("and 4 more");
+    expect(await group.innerText()).not.toContain("CAN device 7");
+    await group.locator("summary").first().click();
+    expect(await group.locator("pre").innerText()).toMatch(/CAN device 1 not found[^]*CAN device 7 not found/);
+    expect(await item("Front Camera Disconnected").innerText()).toMatch(/note/i);
+    await seen(/A note is something small/);
+    await page.getByRole("button", { name: "Start over" }).click();
+    await drop([healthy]);
+    await seen("Nothing odd found in what could be checked");
+    expect(await text("main")).not.toContain("A note is something small");
+  });
+
   test("text from a log is never read as HTML", async () => {
     const bad = "<img src=x onerror=alert(1)>";
     const data = healthyRobotLog((w) => {
