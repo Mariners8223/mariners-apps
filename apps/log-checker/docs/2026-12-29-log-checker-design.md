@@ -1,6 +1,6 @@
 # Log checker: design
 
-Status: approved by the team on 2026-12-29. Two details were corrected while planning, marked "(planning)" below.
+Status: approved by the team on 2026-12-29. Two details were corrected while planning, marked "(planning)" below. Changes made during the work are marked "(added while building)".
 
 ## What it is and why
 
@@ -65,6 +65,8 @@ AdvantageScope already shows both logs, but someone has to know what to look for
 
 - Either log works alone. Checks that need the other one go under "Could not check".
 - The page tells a robot log from a Driver Station log by the fields inside, not the file name.
+- (Added while building) The robot log can miss part of the match, because the robot lost power or its code restarted. For the enabled time it does not cover, battery dips, brownouts and CAN usage are read from the Driver Station log, as items of their own that say why. If the clocks cannot be lined up, that is all of the Driver Station log. When more than 2 s is missing, a message says how much, because motors, vision and alerts were not checked there.
+- (Added while building) Fields of the Driver Station log that cannot be decoded are listed under "Could not check", and no check then says that the log does not record them. Its own alerts are not read yet, which is listed too.
 - One run at a time. Adding a second robot log replaces the first and says so.
 - Field names can start with `/` or `NT:/AdvantageKit/`. The second form is what logs recorded through AdvantageScope use, including the team's older test logs.
 - A log cut off at the end (robot lost power) is read up to the cut, with a note.
@@ -77,7 +79,7 @@ Unless stated, checks count only time when the robot was enabled. Limits are sta
 
 | Check | Warning | Serious | Source |
 | --- | --- | --- | --- |
-| CAN usage, per port | above 70% for 0.5 s | above 90% for 0.5 s | `SystemStats/Network/CAN<n>/Utilization`, `SystemStats/CANBus/Utilization` on logs until 2026 (one bus; added while building), DS `CanBusUtilizations/<n>` or old DS CAN usage |
+| CAN usage, per port | above 70% for 0.5 s | above 90% for 0.5 s | `SystemStats/Network/CAN<n>/Utilization`, `SystemStats/CANBus/Utilization` on logs until 2026 (one bus; added while building), DS `CanBusUtilizations/<n>` or old DS CAN usage. Values on logs until 2026 that never go above 1 are taken as a share, others as percent (added while building) |
 | CAN errors | error count or fault count goes up | port goes down after being up | `SystemStats/Network/CAN<n>/...`, `FaultCounts/CANBus...` |
 | CAN errors on logs until 2026 (added while building) | transmit full count goes up, or a receive or transmit error count reaches 96 | bus off count goes up | `SystemStats/CANBus/OffCount`, `TxFullCount`, `ReceiveErrorCount`, `TransmitErrorCount` |
 | Camera disconnected | any drop | 2 s or more, or never connected | `Camera/<name>/IsConnected` |
@@ -86,14 +88,15 @@ Unless stated, checks count only time when the robot was enabled. Limits are sta
 | Battery before first enable | below 12.3 V | none | battery voltage while disabled |
 | Total motor current | above 180 A for 1 s | none | sum of `Motors/*/CurrentDraw` |
 | One motor working harder than its partners | average power over 1.5 times the median of its group | none | `Motors/*/PowerDraw` |
+| Motor without power (added while building) | supply voltage reads 0 for all enabled time while another motor has power | none | `Motors/*/VoltageInput` |
 | Motor hot | above 70 C | above 90 C | `Motors/*/Temperature` |
 | Motor values frozen | no value changes for 2 s while the motor was running and other motors change | none | all measured `Motors/<name>/*` fields |
 | Motor fault text | any new fault | none | `Motors/*/CurrentFaults` (Spark only) |
-| Connection | delay above 50 ms or packet loss above 10%, for 1 s | connection lost | Driver Station log |
+| Connection | delay above 50 ms or packet loss above 10%, for 1 s | connection lost. Only a note when it starts later than 1 s after the robot is disabled (added while building) | Driver Station log |
 | Robot code stopped | none | crash or code not ready | DS `ProgramCrashInfo`, `HasUserCodeReady`, old DS events |
 | Slow loops | over 5% of loops above 25 ms | none | `RealOutputs/LoggedRobot/FullCycleMS`; without it, "Could not check" gives the number of loop overrun warnings in the console (added while building) |
-| Your code's alerts | medium alerts | high alerts | `RealOutputs/Alerts/...`, `RealOutputs/AlertGroups/...` |
-| Console errors | any, identical ones grouped with a count | none | DS console, `RealOutputs/Console` |
+| Your code's alerts | medium alerts | high alerts | `RealOutputs/Alerts/...`, `RealOutputs/AlertGroups/...`, and until 2026 any `RealOutputs/<group>` whose `.type` is `Alerts` (added while building) |
+| Console errors | any, identical ones grouped with a count | none | DS console and `RealOutputs/Console`, both when both are there (added while building) |
 | Swerve encoder magnet | orange | red or invalid | `SwerveModule/*/MagentHleath` (spelled this way in the robot code; accept `MagnetHealth` too) |
 
 Details that matter:
@@ -105,8 +108,10 @@ Details that matter:
 - **Frozen values** are worded as "may have disconnected". (Added while building) They count only if the last values show the motor working (1 V, 10% duty or 1 A) or its supply voltage reads 0. On the team's older logs, stopped motors that simply held still gave five false alarms. A motor that disconnects while stopped is therefore not detected, and the page says so.
 - **One problem, one item.** A camera drop that also raises its own "Disconnected" alert appears once.
 - **Packet loss on 2027 logs** (planning): the new Driver Station logs a lost packet number, but we could not confirm what it counts. Until a real log settles it, the page lists it under "Could not check". Delay and lost connection are still checked.
-- **Losing the connection** (added while building) disables the robot, so a drop that starts up to 1 s after the robot is disabled still counts, and it is timed in full. Robot code that looks stopped within 1 s of a lost connection belongs to that drop; anything beyond that is its own item.
-- **Crashes, alerts and console errors** (added while building) count over the whole log, because a crash ends the enabled time.
+- **Losing the connection** (added while building) disables the robot, so a drop that starts up to 1 s after the robot is disabled still counts, and it is timed in full. Robot code that looks stopped within 1 s of a lost connection belongs to that drop; anything beyond that is its own item. A later drop is a note, "Lost connection for 8.0 s while disabled": teams switch the robot off and swap batteries between practice runs in one log. If it is still going when the robot is next enabled, the part from there on counts as a normal lost connection.
+- **Crashes, alerts and console errors** (added while building) count over the whole log, because a crash ends the enabled time. An alert or console error that was over before the first enable is only a note, because a robot that is starting up shows many of them, like a camera that is not connected yet. "Failed to open output log file" stays a warning.
+- **Console errors from both logs** (added while building) are merged by their text, so that adding a file never removes one. An error close to a crash belongs to the crash only when the texts are the same.
+- **Current that is not a number** (added while building) counts as 0. The robot code divides by the supply voltage, so a Spark that drops out logs infinite current.
 - **Repeats** of the same problem become one item with a count and the worst case.
 
 ## How it is built (our calls)

@@ -18,6 +18,6 @@ export function notRecorded({ robot, ds }: Run, what: string, fields: string[]):
 
 export function missingInDs(ds: Source, fields: string[]): string {
   return unreadable(ds, fields)
-    ? "The Driver Station log has it, but this page could not read it"
+    ? "This page could not read that part of the Driver Station log"
     : "The Driver Station log does not record it";
 }

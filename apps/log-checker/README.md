@@ -28,8 +28,10 @@ If the page shows the error **Failed to open output log file**, the robot could 
 
 - **Serious**: fix or understand this before the next match. Examples: the battery dipped below 7 V, the robot lost connection, the robot code crashed.
 - **Warning**: not an emergency, but look at it. Examples: a hot motor, a high CAN usage, a low battery before the match.
-- **Note**: something minor, just so you know. No check gives a note yet.
+- **Note**: something small that is often normal. Examples: a camera alert that was gone before the robot was first enabled, or a connection lost while disabled because someone switched the robot off.
 - **Could not check**: read this every time. It lists what the page had no data for. An empty list of problems does **not** mean the robot is healthy.
+
+If the robot log misses part of the match, because the robot lost power or its code restarted, the page says how much. For that part it checks the battery, brownouts and CAN usage in the Driver Station log instead. Those items say so.
 
 "Happened within 2 s of" means two things happened close together. It does not mean one caused the other.
 
@@ -124,8 +126,11 @@ Every number the checks compare against is in `src/limits.ts`. For example, `bat
 ## What we don't know yet
 
 - We have **never tried it with a real 2027 robot log**, or with **any real Driver Station log**. Those parts follow the AdvantageKit and AdvantageScope source code. We tried it with our older practice logs, which were saved through AdvantageScope.
-- We assume the 2027 connection delay number is in milliseconds.
-- The older Driver Station's error messages and match numbers are written from memory.
+- AdvantageScope's documentation says the 2027 connection delay is in milliseconds. We have not seen it in a real log.
+- The older Driver Station's error messages and match numbers are written from memory. The page can miss errors or crashes that are worded differently, and says so under "Could not check".
+- A connection lost up to 1 s after the robot is disabled counts as Serious, because losing the connection disables the robot. After that it is only a note. The 1 s is a guess (`connection.lostAfterSec`).
+- We think a Spark motor that drops out reads 0 V, and then logs infinite current. The page counts that current as 0. We have not confirmed it with a real motor.
+- The page does not read the 2027 Driver Station's own alerts yet. It says so when the log has them.
 - Currents above 31.9 A from a CTRE power board may be read wrong. No check uses them.
 - The limits are starting values. Change them as we learn.
 - If a log has no match number, two different matches with the same timing can line up as if they were one.

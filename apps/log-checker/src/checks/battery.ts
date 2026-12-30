@@ -205,7 +205,7 @@ function drawingMost(robot: Source, within: Interval) {
       const amps = held(series, [within]).reduce((most, { v }) => Math.max(most, v), -Infinity);
       return { name: shortName(motor), amps, series };
     })
-    .filter(({ amps }) => amps > -Infinity)
+    .filter(({ amps }) => amps > 0)
     .sort((a, b) => b.amps - a.amps)
     .slice(0, NAMED);
 }

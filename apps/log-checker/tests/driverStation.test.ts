@@ -45,7 +45,7 @@ describe("fields that cannot be read", () => {
     }));
     const why = (what: string) => skipped.find((entry) => entry.what === what)?.why;
     for (const what of ["Battery voltage", "Brownouts", "CAN usage", "Lost connection", "Connection delay", "Robot code ready", "Console errors"]) {
-      expect(why(what), what).toBe("The Driver Station log has it, but this page could not read it");
+      expect(why(what), what).toBe("This page could not read that part of the Driver Station log");
     }
   });
 });

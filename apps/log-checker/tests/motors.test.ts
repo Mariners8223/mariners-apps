@@ -345,6 +345,13 @@ describe("current that is not a number", () => {
     const [dip] = batteryCheck.run(run, limits).findings;
     expect(dip.detail[0]).toMatch(/^Drawing most: /);
     expect(dip.detail[0]).not.toContain("Front_Left");
+    // Also not when there is room for it.
+    const two = await robotRun((w) => {
+      w.put("/SystemStats/BatteryVoltage", "double", 0, 6.5);
+      put(w, FL, "CurrentDraw", 0, Infinity);
+      put(w, DRIVES[1], "CurrentDraw", 0, 10);
+    });
+    expect(batteryCheck.run(two, limits).findings[0].detail).toEqual(["Drawing most: Front_Right Drive Motor 10 A"]);
   });
 });
 
