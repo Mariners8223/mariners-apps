@@ -35,8 +35,8 @@ describe("which file is which", () => {
     expect(run.ds!.names("DS:/Dscomm/")).toHaveLength(2);
     expect(run.dsKind).toBe("first");
     expect(files).toEqual([
-      { name: "robot.wpilog", ok: true, message: "OK, clocks lined up" },
-      { name: "ds.wpilog", ok: true, message: "OK" },
+      { name: "robot.wpilog", ok: true, message: "OK, clocks lined up", kind: "ds" },
+      { name: "ds.wpilog", ok: true, message: "OK", kind: "robot" },
     ]);
   });
 
@@ -109,7 +109,7 @@ describe("compressed and cut-off logs", () => {
   test("a damaged compressed file is marked", async () => {
     const { run, files } = await loadRun([file("a.wpilogxz", packed.subarray(0, packed.length - 1))]);
     expect(run.robot!.log.truncated).toBe(true);
-    expect(files[0]).toEqual({ name: "a.wpilogxz", ok: true, message: "OK, cut off at the end" });
+    expect(files[0]).toEqual({ name: "a.wpilogxz", ok: true, message: "OK, cut off at the end", kind: "robot" });
   });
 
   test("a compressed file with nothing readable", async () => {
@@ -180,7 +180,7 @@ describe("times and modes", () => {
     expect(run).toMatchObject({ aligned: false, alignmentSure: false });
     expect(run.ds!.log).toMatchObject({ start: 0, end: 60 });
     expect(run.ds!.phases![0]).toEqual({ start: 10, end: 20, mode: "teleop" });
-    expect(files[1]).toEqual({ name: "d.wpilog", ok: true, message: "OK, but the clocks could not be lined up" });
+    expect(files[1]).toEqual({ name: "d.wpilog", ok: true, message: "OK, but the clocks could not be lined up", kind: "ds" });
   });
 
   test("modes: 2027 RobotMode text", async () => {
@@ -233,7 +233,7 @@ describe("times and modes", () => {
     const { run, files } = await loadRun([file("r.wpilog", robot), file("d.wpilog", dsLog(() => {}, match))]);
     // Only the last disable is in both logs, so this is likely but not certain.
     expect(run).toMatchObject({ aligned: true, alignmentSure: false });
-    expect(files[1]).toEqual({ name: "d.wpilog", ok: true, message: "OK, clocks probably lined up" });
+    expect(files[1]).toEqual({ name: "d.wpilog", ok: true, message: "OK, clocks probably lined up", kind: "ds" });
     expect(run.ds!.phases).toEqual(close(shifted(match, -80)));
   });
 
@@ -288,7 +288,7 @@ describe("match numbers", () => {
     expect(run).toMatchObject({ aligned: false, alignmentSure: false, matchMismatch: { robot: 12, ds: 14 } });
     expect(run.ds!.log.start).toBe(0);
     expect(run.ds!.phases).toEqual(shifted(match, 100));
-    expect(files[1]).toEqual({ name: "d.wpilog", ok: true, message: "Match 14, but the robot log is match 12" });
+    expect(files[1]).toEqual({ name: "d.wpilog", ok: true, message: "Match 14, but the robot log is match 12", kind: "ds" });
   });
 
   test("one shared number is enough", async () => {
@@ -452,7 +452,7 @@ describe("NI events", () => {
     expect(run.ds!.names("")).toEqual(["DSEvents"]);
     expect(run.ds!.find("DSEvents")).toEqual({ t: [0, 4.5], v: ["Code start", "No Robot Code"] });
     expect(run.ds!.log).toMatchObject({ start: 0, end: 4.5 });
-    expect(files[0]).toEqual({ name: "a.dsevents", ok: true, message: "OK" });
+    expect(files[0]).toEqual({ name: "a.dsevents", ok: true, message: "OK", kind: "ds" });
   });
 
   test("events alone cannot be lined up with a robot log", async () => {
@@ -467,6 +467,11 @@ describe("NI events", () => {
       file("b.dslog", niLog(START + 3600, 10, [])),
     ]);
     expect(run.ds!.find("DSEvents")).toBeNull();
-    expect(files[0]).toEqual({ name: "a.dsevents", ok: false, message: "Not from the same run as b.dslog" });
+    expect(files[0]).toEqual({
+      name: "a.dsevents",
+      ok: false,
+      message: "Not from the same run as b.dslog",
+      kind: "ds",
+    });
   });
 });

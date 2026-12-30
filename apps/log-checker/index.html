@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' blob:; worker-src blob: data:; style-src 'unsafe-inline'; connect-src data:"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Log checker</title>
+  </head>
+  <body>
+    <main>
+      <h1>Log checker</h1>
+      <noscript>This page needs JavaScript to read logs.</noscript>
+
+      <div id="top">
+        <section id="drop" aria-label="Add logs">
+          <p class="call">Drop your logs here</p>
+          <!-- No list of file types: phones would then grey out the logs, whose types they do not know. -->
+          <label class="button">Choose files<input type="file" id="choose" multiple /></label>
+          <div class="help">
+            <p>Use the robot log and the Driver Station log from the same run. One of them alone works too, but then less is checked.</p>
+            <ul>
+              <li><b>Robot log:</b> <code>.wpilogxz</code> or <code>.wpilog</code>, from AdvantageKit</li>
+              <li><b>Driver Station log:</b> <code>.wpilog</code>, or <code>.dslog</code> and <code>.dsevents</code> up to 2026</li>
+            </ul>
+          </div>
+        </section>
+        <section id="loaded" aria-label="Your files" hidden>
+          <ul id="files"></ul>
+          <button type="button" id="clear">Start over</button>
+        </section>
+      </div>
+
+      <p id="status" role="status"></p>
+      <div id="problem" role="alert" hidden></div>
+      <div id="report" hidden></div>
+    </main>
+
+    <footer>
+      <p>Nothing leaves this computer. The page works without internet and sends your logs nowhere.</p>
+      <details id="licences">
+        <summary>Licences</summary>
+        <p>This page contains code written by others, under these licences.</p>
+        <pre tabindex="0" aria-label="Licence texts"></pre>
+      </details>
+    </footer>
+    <script type="module" src="/src/page/main.ts"></script>
+  </body>
+</html>

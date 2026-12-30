@@ -168,7 +168,7 @@ function downFindings(robot: Source, port: string, phases: Phase[]): Finding[] {
       detail: [`Down for ${total(downs).toFixed(1)} s in total`],
       at: { start: worst.start, end: worst.end },
       count: downs.length,
-      evidence: [{ label: `CAN port ${port} up`, unit: "", series: up }],
+      evidence: [{ label: `CAN port ${port} up`, unit: "", series: up, yesNo: true }],
     },
   ];
 }

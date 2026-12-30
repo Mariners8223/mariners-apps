@@ -77,7 +77,7 @@ function disconnected(camera: string, connected: Series<number>, phases: Phase[]
       detail: [],
       at: { start: worst.start, end: worst.end },
       count: drops.length,
-      evidence: [{ label: `${camera} connected`, unit: "", series: connected }],
+      evidence: [{ label: `${camera} connected`, unit: "", series: connected, yesNo: true }],
     },
   ];
 }

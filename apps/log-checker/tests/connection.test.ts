@@ -78,6 +78,18 @@ describe("lost connection", () => {
     expect(findings).toMatchObject([{ count: 2, at: { start: 20, end: 23 } }]);
   });
 
+  test("the graph is named by what it draws", async () => {
+    const first = await check((w) => {
+      tcp(w, 0, true);
+      tcp(w, 20, false);
+      tcp(w, 22, true);
+    });
+    expect(first.findings[0].evidence).toMatchObject([{ label: "Connected", yesNo: true, series: { v: [1, 0, 1] } }]);
+    const ni = await niCheck((t) => ({ loss: between(t, 3, 5) ? 25 : 0 }));
+    expect(ni.findings[0].evidence).toMatchObject([{ label: "Packet loss", unit: "%" }]);
+    expect(Math.max(...ni.findings[0].evidence[0].series.v)).toBe(100);
+  });
+
   test("NI loss of 100% for 0.6 s is a lost connection, not packet loss too", async () => {
     const { findings } = await niCheck((t) => ({ loss: between(t, 3, 4.2) ? 25 : 0 }));
     expect(findings).toMatchObject([{ key: "connection.lost", title: "Lost connection to the robot for 1.2 s" }]);

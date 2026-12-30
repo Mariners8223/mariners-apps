@@ -11,6 +11,8 @@ export interface Evidence {
   unit: string;
   series: Series<number>;
   limit?: number;
+  /** The values are 1 for yes and 0 for no. */
+  yesNo?: true;
 }
 
 export interface Finding {

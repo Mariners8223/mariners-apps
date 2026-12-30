@@ -87,7 +87,7 @@ export const codeCheck: Check = {
       detail: [],
       at: longest && { start: longest.start, end: longest.end },
       count: crashes.length + alone.length,
-      evidence: ready ? [{ label: "Robot code ready", unit: "", series: flags(ready) }] : [],
+      evidence: ready ? [{ label: "Robot code ready", unit: "", series: flags(ready), yesNo: true }] : [],
     };
     if (crashes.length > 0) {
       const messages = crashes.flat();

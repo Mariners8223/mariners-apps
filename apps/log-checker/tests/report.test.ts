@@ -251,6 +251,19 @@ describe("links", () => {
   });
 });
 
+describe("the time a graph covers", () => {
+  const shown = (over: Partial<Finding>, run?: Run) => report([finding({ key: "a", ...over })], run).items[0].shown;
+
+  test("5 s either side, or the whole log", () => {
+    expect(shown({ at: at(20, 21) })).toEqual({ start: 15, end: 26 });
+    expect(shown({ at: null })).toEqual({ start: 0, end: 60 });
+  });
+
+  test("never outside the log, where no value is known", () => {
+    expect(shown({ at: at(2, 58) })).toEqual({ start: 0, end: 60 });
+  });
+});
+
 describe("evidence", () => {
   const series = { t: [0, 8, 14, 15, 18, 26, 27], v: [1, 2, 3, NaN, 4, 5, 6] };
   const evidence = [{ label: "x", unit: "V", series, limit: 3 }];

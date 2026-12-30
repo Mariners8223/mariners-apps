@@ -38,6 +38,8 @@ export interface FileStatus {
   name: string;
   ok: boolean;
   message: string;
+  /** What kind of log it is. Missing when that could not be told. */
+  kind?: "robot" | "ds";
 }
 
 type RobotFile = { kind: "robot"; log: FieldLog };
@@ -72,11 +74,14 @@ export async function loadRun(files: InputFile[]): Promise<{ run: Run; files: Fi
   const statuses: FileStatus[] = [];
   for (const file of files) {
     const content = await read(file);
-    const status = { name: file.name, ok: typeof content !== "string", message: "OK" };
+    const status: FileStatus = { name: file.name, ok: typeof content !== "string", message: "OK" };
     statuses.push(status);
     if (typeof content === "string") {
       status.message = content;
-    } else if (content.kind === "events") {
+      continue;
+    }
+    status.kind = content.kind === "robot" ? "robot" : "ds";
+    if (content.kind === "events") {
       replace(events, file.name);
       events = { ...content, status };
     } else {

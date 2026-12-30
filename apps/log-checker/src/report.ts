@@ -10,6 +10,8 @@ export interface ReportItem extends Finding {
   /** Its place in the list. */
   id: number;
   when: string;
+  /** The time its graphs cover. No log holds a value outside it. */
+  shown: Interval;
   related: { id: number; text: string }[];
 }
 
@@ -52,6 +54,7 @@ export function buildReport(run: Run, checks: Check[] = allChecks, limits: Limit
       ...finding,
       id,
       when: when(finding, run),
+      shown: shown(finding, run),
       evidence: finding.evidence.map((evidence) => cut(evidence, finding.at)),
       related: [],
     }),
@@ -151,6 +154,16 @@ function when({ at, source }: Finding, run: Run): string {
   // Without enabled times there are no phases, and "Disabled" would be a guess.
   const seconds = Math.max(0, Math.floor(at.start - (from?.log.start ?? 0) + 1e-6));
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")} into the log`;
+}
+
+function shown({ at, source }: Finding, run: Run): Interval {
+  const { start, end } = run[source]?.log ?? { start: -Infinity, end: Infinity };
+  if (at === null) return { start, end };
+  // The item itself always fits, also when the other log saw it after this one stopped.
+  return {
+    start: Math.min(at.start, Math.max(start, at.start - AROUND_SEC)),
+    end: Math.max(at.end, Math.min(end, at.end + AROUND_SEC)),
+  };
 }
 
 function cut(evidence: Evidence, at: Interval | null): Evidence {

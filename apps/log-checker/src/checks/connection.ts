@@ -4,7 +4,7 @@ import type { Run } from "../run/load.ts";
 import type { Interval, Phase } from "../run/phases.ts";
 import { format } from "./format.ts";
 import { flags, numbers, spans, without } from "./spans.ts";
-import type { Check, CheckResult, Finding, Skipped } from "./types.ts";
+import type { Check, CheckResult, Evidence, Finding, Skipped } from "./types.ts";
 
 export const HAS_TCP = "DS:/Dscomm/Status/Connection/HasTcpConn";
 /** Taken to be in ms. No real 2027 log was available to confirm the unit. */
@@ -50,7 +50,13 @@ export const connectionCheck: Check = {
     // The whole log, because losing the connection disables the robot.
     const whole = [{ start: ds.log.start, end: ds.log.end }];
     const lost = down === null ? [] : spans(down, isDown, connection.lostForSec, whole);
-    findings.push(...lostFindings(down, countedDrops(lost, phases, limits)));
+    // Named by what is drawn: a lost packet share of 100% must not read as a full connection.
+    const evidence: Evidence[] = tcp
+      ? [{ label: "Connected", unit: "", series: flags(tcp), yesNo: true }]
+      : loss
+        ? [{ label: "Packet loss", unit: "%", series: inPercent(numbers(loss)) }]
+        : [];
+    findings.push(...lostFindings(evidence, countedDrops(lost, phases, limits)));
 
     const connected = without(phases, lost);
     if (delay) findings.push(...delayFindings(numbers(delay), connected, limits));
@@ -69,8 +75,8 @@ export function countedDrops(lost: Interval[], phases: Phase[], { connection }: 
   );
 }
 
-function lostFindings(down: Series<number> | null, drops: Interval[]): Finding[] {
-  if (down === null || drops.length === 0) return [];
+function lostFindings(evidence: Evidence[], drops: Interval[]): Finding[] {
+  if (drops.length === 0) return [];
   const worst = drops.reduce((a, b) => (b.end - b.start > a.end - a.start ? b : a));
   return [
     {
@@ -82,7 +88,7 @@ function lostFindings(down: Series<number> | null, drops: Interval[]): Finding[]
       detail: drops.length > 1 ? [`Lost for ${total(drops).toFixed(1)} s in total`] : [],
       at: { start: worst.start, end: worst.end },
       count: drops.length,
-      evidence: [{ label: "Connection", unit: "", series: down }],
+      evidence,
     },
   ];
 }
@@ -122,9 +128,13 @@ function lossFindings(series: Series<number>, within: Interval[], { connection }
       detail: [`Above ${limit}% for ${total(high).toFixed(1)} s in total`],
       at: { start: worst.start, end: worst.end },
       count: high.length,
-      evidence: [{ label: "Packet loss", unit: "%", series: { t: series.t, v: series.v.map((v) => v * 100) }, limit }],
+      evidence: [{ label: "Packet loss", unit: "%", series: inPercent(series), limit }],
     },
   ];
+}
+
+function inPercent({ t, v }: Series<number>): Series<number> {
+  return { t, v: v.map((share) => share * 100) };
 }
 
 function total(periods: Interval[]): number {
