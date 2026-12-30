@@ -3,6 +3,7 @@ import { allChecks } from "../src/checks/index.ts";
 import type { Check, Finding, Skipped } from "../src/checks/types.ts";
 import { buildReport } from "../src/report.ts";
 import { loadRun, type Run } from "../src/run/load.ts";
+import type { Phase } from "../src/run/phases.ts";
 import { dsLog, dsRun, robotLog, robotRun } from "./support/runs.ts";
 import type { WpilogWriter } from "./support/wpilogWriter.ts";
 
@@ -418,6 +419,20 @@ describe("messages", () => {
     expect(messages({ ...empty, alignmentSure: false })).toContain(
       "The two logs' clocks were lined up from a single moment, so nothing is linked between them.",
     );
+  });
+
+  test("a robot log that misses part of the enabled time", async () => {
+    const auto: Phase = { start: 10, end: 25, mode: "auto" };
+    const match = (end: number): Phase[] => [auto, { start: 28, end, mode: "teleop" }];
+    const until = (end: number) =>
+      bothRuns(robotLog((w) => w.put("/SystemStats/BatteryVoltage", "double", end, 12), match(Infinity)), dsLog(undefined, match(163)));
+    const text = (sec: number) =>
+      `The robot log covers only ${sec} s of the 150 s the robot was enabled. Motors, vision and alerts were not checked for the rest.`;
+    expect(messages(await until(70))).toContain(text(57));
+    expect(messages(await until(160.5))).toContain(text(148));
+    // Up to 2 s is not worth a message, and without lined up clocks nobody can tell.
+    expect(messages(await until(161))).toEqual([]);
+    expect(messages({ ...(await until(70)), aligned: false }).join()).not.toContain("covers only");
   });
 
   test("clocks not aligned", () => {

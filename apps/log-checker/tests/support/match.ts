@@ -95,6 +95,21 @@ export function lateBrownout(robotEnd: number): { name: string; data: Uint8Array
   return [{ name: "robot.wpilog", data: robot }, { name: "ds.wpilog", data: ds }];
 }
 
+/** The robot log flags a brownout at 51 to 53 s but has no voltage. Only the DS log has it, and ends at `dsEnd`. */
+export function flagAfterVoltage(dsEnd: number): { name: string; data: Uint8Array }[] {
+  const flag = "/SystemStats/BrownedOut";
+  const auto: Phase = { start: 10, end: 20, mode: "auto" };
+  const robot = robotLog((w) => {
+    w.put(flag, "boolean", 0, false);
+    w.put(flag, "boolean", 51, true);
+    w.put(flag, "boolean", 53, false);
+  }, [auto, { start: 25, end: 55, mode: "teleop" }]);
+  const ds = dsLog((w) => {
+    for (let i = 0; i <= dsEnd * 50; i++) w.put("DS:/Dscomm/Status/Power/Battery", "double", i / 50, 12.6 + wobble(i / 50, 1) * 0.1);
+  }, [auto, { start: 25, end: Infinity, mode: "teleop" }]);
+  return [{ name: "robot.wpilog", data: robot }, { name: "ds.wpilog", data: ds }];
+}
+
 /** A robot log without anything odd in it. */
 export function healthyRobotLog(build: (w: WpilogWriter) => void = () => {}): Uint8Array {
   return robotLog((w) => {

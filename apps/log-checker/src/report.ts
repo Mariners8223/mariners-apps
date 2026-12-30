@@ -1,5 +1,6 @@
 import { allChecks } from "./checks/index.ts";
 import { alertTexts, RAISED_AT, simple } from "./checks/code.ts";
+import { totalSec, uncovered } from "./checks/coverage.ts";
 import type { Check, Evidence, Finding, Severity, Skipped } from "./checks/types.ts";
 import { type Limits, limits as defaultLimits } from "./limits.ts";
 import type { Series } from "./model.ts";
@@ -63,7 +64,7 @@ export function buildReport(run: Run, checks: Check[] = allChecks, limits: Limit
     }),
   );
   link(items, run.alignmentSure, limits);
-  return { items, skipped: [...skipped.values()], messages: messages(run), aligned: run.aligned };
+  return { items, skipped: [...skipped.values()], messages: messages(run, limits), aligned: run.aligned };
 }
 
 /** The same key from two places is the same problem seen twice, so the counts are not added. */
@@ -246,7 +247,8 @@ function link(items: ReportItem[], alignmentSure: boolean, { linkSec }: Limits) 
 }
 
 /** What the reader has to know before trusting the list. */
-function messages({ robot, ds, aligned, alignmentSure, matchMismatch }: Run): string[] {
+function messages(run: Run, { coverage }: Limits): string[] {
+  const { robot, ds, aligned, alignmentSure, matchMismatch } = run;
   const out: string[] = [];
   if (matchMismatch !== null) {
     const { robot, ds } = matchMismatch;
@@ -257,6 +259,14 @@ function messages({ robot, ds, aligned, alignmentSure, matchMismatch }: Run): st
     out.push("Couldn't line up the two logs' clocks, so nothing is linked between them.");
   } else if (!alignmentSure) {
     out.push("The two logs' clocks were lined up from a single moment, so nothing is linked between them.");
+  }
+
+  const missing = aligned ? totalSec(uncovered(run)) : 0;
+  if (missing > coverage.missingSec) {
+    const enabled = totalSec(ds!.phases!);
+    out.push(
+      `The robot log covers only ${Math.round(enabled - missing)} s of the ${Math.round(enabled)} s the robot was enabled. Motors, vision and alerts were not checked for the rest.`,
+    );
   }
 
   const logs = (

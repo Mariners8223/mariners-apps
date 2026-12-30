@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import { canCheck } from "../src/checks/can.ts";
 import { limits } from "../src/limits.ts";
 import { loadRun, type Run } from "../src/run/load.ts";
+import type { Phase } from "../src/run/phases.ts";
 import { dsLog, dsRun, robotLog, robotRun } from "./support/runs.ts";
 import type { WpilogWriter } from "./support/wpilogWriter.ts";
 
@@ -165,7 +166,30 @@ describe("sources", () => {
     expect(check(await both(busy(40, 1))).findings).toEqual([]);
   });
 
-  test("DS log is used only when the robot log has no CAN data", async () => {
+  test("DS log is used for the time the robot log does not cover", async () => {
+    const enabled: Phase[] = [{ start: 10, end: 20, mode: "auto" }, { start: 25, end: 60, mode: "teleop" }];
+    const files = [
+      { name: "robot.wpilog", data: robotLog((w) => (busy(40, 1)(w), w.put(`${CAN}/Utilization`, "double", 40, 41)), [enabled[0], { ...enabled[1], end: Infinity }]) },
+      { name: "ds.wpilog", data: dsLog((w) => [[0, 40], [50, 95], [52, 40]].forEach(([t, v]) => w.put(DS_CAN, "double", t, v)), enabled) },
+    ];
+    expect(check((await loadRun(files)).run).findings).toMatchObject([
+      {
+        key: "can.usage.ds.0",
+        source: "ds",
+        severity: "serious",
+        title: "CAN port 0 usage reached 95%",
+        at: { start: 50, end: 52 },
+        detail: ["Above 70% for 2.0 s in total", "From the Driver Station log, because the robot log had ended"],
+      },
+    ]);
+  });
+
+  test("a jump that happened once is not called times", async () => {
+    const run = await robotRun((w) => [[0, 1], [20, 3]].forEach(([t, v]) => w.put("/SystemStats/FaultCounts/CANBusDown", "int64", t, v)));
+    expect(check(run).findings[0].countText).toBe("It went up once");
+  });
+
+  test("DS log is used for all of it when the robot log has no CAN data", async () => {
     expect(check(await both(() => {})).findings).toMatchObject([{ key: "can.usage.0", source: "ds" }]);
   });
 

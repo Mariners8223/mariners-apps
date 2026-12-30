@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Browser, type BrowserContext, chromium, type Locator, type Page } from "playwright";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
-import { healthyRobotLog, lateBrownout, oddDsLog, oddRobotLog } from "../support/match.ts";
+import { healthyRobotLog, flagAfterVoltage, oddDsLog, oddRobotLog } from "../support/match.ts";
 import { dsLog, robotLog } from "../support/runs.ts";
 
 const PAGE = new URL("../../log-checker.html", import.meta.url).href;
@@ -408,11 +408,11 @@ describe("what it says", () => {
   });
 
   test("a graph stops where its log ends", async () => {
-    await drop(lateBrownout(47.98));
+    await drop(flagAfterVoltage(47.98));
     const late = item("Brownout");
     await late.locator("summary").first().click();
     const graph = late.locator("svg");
-    expect(await graph.textContent()).toContain("The robot log ends here");
+    expect(await graph.textContent()).toContain("The Driver Station log ends here");
     const right = (selector: string) => graph.locator(selector).evaluate((node) => {
       const { x, width } = (node as SVGGraphicsElement).getBBox();
       return x + width;
@@ -424,7 +424,7 @@ describe("what it says", () => {
     expect(await late.locator(".key").innerText()).toContain("no value");
     await late.getByText("Show the numbers").click();
     await late.locator("tbody tr").first().waitFor();
-    expect((await late.locator("tbody tr").allInnerTexts()).at(-1)).toMatch(/^-3\.02 s\s+The robot log ends here$/);
+    expect((await late.locator("tbody tr").allInnerTexts()).at(-1)).toMatch(/^-3\.02 s\s+The Driver Station log ends here$/);
   });
 
   test("text from a log is never read as HTML", async () => {

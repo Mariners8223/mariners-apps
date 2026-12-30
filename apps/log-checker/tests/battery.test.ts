@@ -2,7 +2,8 @@ import { describe, expect, test } from "vitest";
 import { batteryCheck } from "../src/checks/battery.ts";
 import { limits } from "../src/limits.ts";
 import { loadRun, type Run } from "../src/run/load.ts";
-import { lateBrownout } from "./support/match.ts";
+import type { Phase } from "../src/run/phases.ts";
+import { flagAfterVoltage, lateBrownout } from "./support/match.ts";
 import { dsLog, dsRun, robotLog, robotRun } from "./support/runs.ts";
 import type { WpilogWriter } from "./support/wpilogWriter.ts";
 
@@ -219,6 +220,74 @@ describe("the worst case", () => {
   });
 });
 
+describe("the time the robot log does not cover", () => {
+  const MATCH: Phase[] = [{ start: 10, end: 25, mode: "auto" }, { start: 28, end: 163, mode: "teleop" }];
+  const DS_FLAG = "DS:/Dscomm/Status/Robot/StatusWord/brownout";
+
+  /** Both logs see 12.5 V, but the DS log 5.2 V and a brownout from `sag` for 0.7 s. */
+  async function pair(robotPhases: Phase[], robotEnd: number, sag: number, robotFlag: boolean) {
+    const robot = robotLog((w) => {
+      w.put(VOLTS, "double", 0, 12.5);
+      w.put(VOLTS, "double", robotEnd, 12.5);
+      if (robotFlag) w.put("/SystemStats/Faults/Brownout", "boolean", 0, false);
+    }, robotPhases);
+    const ds = dsLog((w) => {
+      w.put(DS_VOLTS, "double", 0, 12.5);
+      w.put(DS_VOLTS, "double", sag, 5.2);
+      w.put(DS_VOLTS, "double", sag + 0.7, 12.5);
+      w.put(DS_FLAG, "boolean", 0, false);
+      w.put(DS_FLAG, "boolean", sag, true);
+      w.put(DS_FLAG, "boolean", sag + 0.7, false);
+    }, MATCH);
+    return (await loadRun([{ name: "robot.wpilog", data: robot }, { name: "ds.wpilog", data: ds }])).run;
+  }
+  const SAG = { key: "battery.dip.ds", source: "ds", severity: "serious", title: "Battery dipped to 5.2 V for 0.7 s", count: 1 };
+
+  test.each([true, false])("a sag just after the robot log ended is found, own brownout flag %s", async (flag) => {
+    const run = await pair([MATCH[0], { ...MATCH[1], end: Infinity }], 100, 100.3, flag);
+    expect(run.alignmentSure).toBe(true);
+    const { findings } = check(run);
+    expect(findings).toMatchObject([SAG]);
+    expect(findings[0].detail).toContain("From the Driver Station log, because the robot log had ended");
+  });
+
+  test.each([true, false])("a sag before a restarted robot log began is found, own brownout flag %s", async (flag) => {
+    // The restarted code hears that it is enabled 1 s into its log, 105 s into the match.
+    const run = await pair([{ start: 1, end: 58, mode: "teleop" }], 60, 90, flag);
+    expect(run).toMatchObject({ aligned: true, alignmentSure: false });
+    const { findings } = check(run);
+    expect(findings).toMatchObject([SAG]);
+    expect(findings[0].detail).toContain("From the Driver Station log, because the robot log had not started");
+  });
+
+  test.each([true, false])("a robot log that covers everything gives nothing extra, own brownout flag %s", async (flag) => {
+    const { findings } = check(await pair(MATCH, 170, 90, flag));
+    // Without its own flag the robot log's item takes the one from the DS log, as before.
+    expect(findings.map(({ key }) => key)).toEqual(flag ? [] : ["battery.dip"]);
+  });
+
+  test("clocks that cannot be lined up: all of the DS log is checked", async () => {
+    const run = await pair([{ start: 10, end: 14, mode: "auto" }], 20, 90, true);
+    expect(run.aligned).toBe(false);
+    const { findings } = check(run);
+    expect(findings).toMatchObject([SAG]);
+    expect(findings[0].detail).toContain("From the Driver Station log, because the two logs' clocks could not be lined up");
+  });
+
+  test("a DS brownout that only a single moment lines up shows the DS log's voltage", async () => {
+    const run = await pair([{ start: 1, end: 58, mode: "teleop" }], 60, 120, false);
+    expect(check(run).findings).toMatchObject([{ key: "battery.brownout", title: "Battery dipped to 5.2 V for 0.7 s" }]);
+  });
+
+  test("the resting battery comes from the first log that has it", async () => {
+    const run = await pair([{ start: 1, end: 58, mode: "teleop" }], 60, 200, true);
+    run.ds!.find(DS_VOLTS)!.v[0] = 12.1;
+    const { findings, skipped } = check(run);
+    expect(findings).toMatchObject([{ key: "battery.resting", source: "ds" }]);
+    expect(skipped).toEqual([]);
+  });
+});
+
 describe("sources", () => {
   test("a DS log alone is used, with its own enabled time", async () => {
     const run = await dsRun((w) => {
@@ -267,17 +336,30 @@ describe("sources", () => {
     expect(result.skipped).toEqual([]);
   });
 
-  test("a brownout after the robot log ended names no motors", async () => {
+  test("a brownout after the robot log ended comes from the DS log and names no motors", async () => {
     const run = (await loadRun(lateBrownout(47.98))).run;
     expect(run.alignmentSure).toBe(true);
-    const [late] = check(run).findings;
-    expect(late).toMatchObject({ source: "robot", title: "Brownout for 2.0 s", at: { start: 51, end: 53 } });
-    expect(late.detail.join()).not.toContain("Drawing most");
-    expect(late.evidence.map(({ label }) => label)).toEqual(["Battery"]);
+    const brownouts = (run: Run) => check(run).findings.filter(({ key }) => key !== "battery.resting");
+    expect(brownouts(run)).toMatchObject([
+      {
+        key: "battery.dip.ds",
+        source: "ds",
+        title: "Brownout for 2.0 s",
+        at: { start: 51, end: 53 },
+        detail: ["The brownout flag came on in 1 of 1", "From the Driver Station log, because the robot log had ended"],
+      },
+    ]);
 
-    // The same brownout while the robot log still ran does name them.
-    const [during] = check((await loadRun(lateBrownout(54))).run).findings;
-    expect(during.detail.join()).toContain("Drawing most: Left Motor 40 A");
+    // The same brownout while the robot log still ran does name them, and is not reported twice.
+    const during = brownouts((await loadRun(lateBrownout(56))).run);
+    expect(during).toMatchObject([{ key: "battery.dip", source: "robot" }]);
+    expect(during[0].detail.join()).toContain("Drawing most: Left Motor 40 A");
+  });
+
+  test("a flag after the log with the voltage ended has no voltage", async () => {
+    const run = (await loadRun(flagAfterVoltage(47.98))).run;
+    expect(run.alignmentSure).toBe(true);
+    expect(check(run).findings).toMatchObject([{ key: "battery.dip", source: "ds", title: "Brownout for 2.0 s" }]);
   });
 
   test("a flag from a log that cannot be lined up is reported on its own", async () => {

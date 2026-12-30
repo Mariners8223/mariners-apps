@@ -1,11 +1,12 @@
 import type { Limits } from "../limits.ts";
 import type { Series } from "../model.ts";
 import type { Run, Source } from "../run/load.ts";
-import type { Interval, Phase } from "../run/phases.ts";
+import type { Interval } from "../run/phases.ts";
+import { uncovered, whyFromDs } from "./coverage.ts";
 import { format } from "./format.ts";
 import { motorNames, shortName } from "./motorNames.ts";
 import { notRecorded } from "./reasons.ts";
-import { flags, held, numbers, spans } from "./spans.ts";
+import { flags, held, numbers, spans, without } from "./spans.ts";
 import type { Check, CheckResult, Evidence, Finding, Skipped } from "./types.ts";
 
 const VOLTAGE = ["SystemStats/BatteryVoltage", "DS:/Dscomm/Status/Power/Battery", "DSLog/BatteryVoltage"];
@@ -51,18 +52,27 @@ export const batteryCheck: Check = {
 
     const main = volts ?? flag;
     if (main === undefined) return { findings, skipped };
+    const rest = uncovered(run);
+    // What the robot log does not cover is looked at on its own, below.
+    const enabled = ({ source, from }: Data) =>
+      source === "ds" && main.source === "robot" ? without(from.phases ?? [], rest) : (from.phases ?? []);
     // Times from two logs can only be put together when their clocks surely match.
     const apart = flag !== undefined && flag !== main && !run.alignmentSure;
-    findings.push(...dipFindings("battery.dip", main, apart ? undefined : flag, limits));
-    if (apart) {
-      findings.push(...dipFindings("battery.brownout", { ...flag, volts: { t: [], v: [] } }, flag, limits));
+    const flagged = flag && { flag, within: enabled(flag) };
+    findings.push(...dipFindings("battery.dip", main, enabled(main), apart ? undefined : flagged, limits));
+    if (apart) findings.push(...dipFindings("battery.brownout", flag, [], flagged, limits));
+
+    const ds = logs.find(({ source }) => source === "ds");
+    if (main.source === "robot" && ds !== undefined) {
+      const late = dipFindings("battery.dip.ds", ds, rest, { flag: ds, within: rest }, limits);
+      findings.push(...late.map((finding) => ({ ...finding, detail: [...finding.detail, whyFromDs(run, finding.at!)] })));
     }
 
-    if (volts?.from.phases) {
-      const resting = restingCheck(volts, volts.from.phases, limits);
-      findings.push(...resting.findings);
-      skipped.push(...resting.skipped);
-    }
+    // The first log that has it: the log of a restarted robot starts too late to know.
+    const resting = logs.flatMap((log) => (log.volts.t.length > 0 ? (restingCheck(log, limits) ?? []) : []));
+    const known = resting.find(({ skipped }) => skipped.length === 0) ?? resting[0];
+    findings.push(...(known?.findings ?? []));
+    skipped.push(...(known?.skipped ?? []));
     return { findings, skipped };
   },
 };
@@ -77,12 +87,18 @@ function readLogs({ robot, ds }: Run): Data[] {
   });
 }
 
-function dipFindings(key: string, data: Data, flag: Data | undefined, { battery }: Limits): Finding[] {
-  const low: Dip[] = spans(data.volts, (v) => v < battery.warnV, 0, data.from.phases ?? [])
-    .map((s) => ({ ...s, brownout: false }));
-  const flagged: Dip[] = spans(flag?.brownout ?? { t: [], v: [] }, (v) => v === 1, 0, flag?.from.phases ?? [])
+/** Low voltages in `data` within `lowWithin`, together with the brownouts a log flagged in the time given for it. */
+function dipFindings(
+  key: string,
+  data: Data,
+  lowWithin: Interval[],
+  flagged: { flag: Data; within: Interval[] } | undefined,
+  { battery }: Limits,
+): Finding[] {
+  const low: Dip[] = spans(data.volts, (v) => v < battery.warnV, 0, lowWithin).map((s) => ({ ...s, brownout: false }));
+  const brown: Dip[] = spans(flagged?.flag.brownout ?? { t: [], v: [] }, (v) => v === 1, 0, flagged?.within ?? [])
     .map((s) => ({ ...s, brownout: true }));
-  const dips = withLowest(merge([...low, ...flagged]), data.volts, data.from.log.end);
+  const dips = withLowest(merge([...low, ...brown]), data.volts, data.from.log.end);
   if (dips.length === 0) return [];
 
   const counted = events(dips, battery.joinSec);
@@ -112,9 +128,7 @@ function dipFindings(key: string, data: Data, flag: Data | undefined, { battery 
       ...(severe.length > 0 && { seriousLimit: battery.seriousV }),
     },
   ];
-  // The other log can flag a brownout after this one ended, when nothing is known about the motors.
-  const moment = worst.lowest?.t ?? worst.start;
-  if (data.source === "robot" && moment <= data.from.log.end) {
+  if (data.source === "robot") {
     // Current is logged much less often than voltage, so the peak may be read a little before or after.
     const around = { start: worst.start - battery.drawWithinSec, end: worst.end + battery.drawWithinSec };
     const top = drawingMost(data.from, around);
@@ -196,13 +210,14 @@ function drawingMost(robot: Source, within: Interval) {
     .slice(0, NAMED);
 }
 
-function restingCheck(data: Data, phases: Phase[], { battery }: Limits): CheckResult {
+/** Undefined when the log never shows the robot enabled. */
+function restingCheck(data: Data, { battery }: Limits): CheckResult | undefined {
   const skip = (why: string): CheckResult => ({
     findings: [],
     skipped: [{ group: "power", what: "Battery before first enable", why }],
   });
-  const enable = phases[0]?.start;
-  if (enable === undefined) return { findings: [], skipped: [] };
+  const enable = data.from.phases?.[0]?.start;
+  if (enable === undefined) return undefined;
   // A log that starts all but enabled is a restart during a match, so nothing in it is at rest.
   if (enable - data.from.log.start < battery.startupSec) {
     return skip("The log starts with the robot already enabled, or nearly");

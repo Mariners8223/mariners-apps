@@ -2,6 +2,7 @@ import type { Limits } from "../limits.ts";
 import type { Series } from "../model.ts";
 import type { Run, Source } from "../run/load.ts";
 import type { Interval, Phase } from "../run/phases.ts";
+import { totalSec, uncovered, whyFromDs } from "./coverage.ts";
 import { notRecorded } from "./reasons.ts";
 import { flags, numbers, spans } from "./spans.ts";
 import type { Check, Finding, Skipped } from "./types.ts";
@@ -51,7 +52,11 @@ export const canCheck: Check = {
     }
 
     if (from?.phases) {
-      for (const port of usage) findings.push(...usageFindings(port, source, from.phases, limits));
+      for (const port of usage) findings.push(...usageFindings("can.usage", port, source, from.phases, limits));
+    }
+    if (source === "robot") {
+      const late = dsUsage(ds).flatMap((port) => usageFindings("can.usage.ds", port, "ds", uncovered(run), limits));
+      findings.push(...late.map((finding) => ({ ...finding, detail: [...finding.detail, whyFromDs(run, finding.at!)] })));
     }
     if (robot?.phases) {
       for (const port of robotPorts.filter((port) => hasTraffic(robot, port))) {
@@ -163,9 +168,10 @@ function dsUsage(ds: Source | null): Port[] {
 }
 
 function usageFindings(
+  key: string,
   { port, series }: Port,
   source: Finding["source"],
-  phases: Phase[],
+  phases: Interval[],
   { can }: Limits,
 ): Finding[] {
   const high = spans(series, (v) => v > can.warnPct, can.forSec, phases);
@@ -177,12 +183,12 @@ function usageFindings(
   const bus = port === undefined ? "CAN" : `CAN port ${port}`;
   return [
     {
-      key: port === undefined ? "can.usage" : `can.usage.${port}`,
+      key: port === undefined ? key : `${key}.${port}`,
       group: "can",
       severity: severe.length > 0 ? "serious" : "warning",
       source,
       title: `${bus} usage reached ${Math.round(worst.max)}%`,
-      detail: [`Above ${can.warnPct}% for ${total(high).toFixed(1)} s in total`],
+      detail: [`Above ${can.warnPct}% for ${totalSec(high).toFixed(1)} s in total`],
       at: { start: worst.start, end: worst.end },
       count: high.length,
       evidence: [
@@ -229,7 +235,7 @@ function rising(key: string, what: string, rises: { t: number; by: number }[], e
     at: { start: worst.t, end: worst.t },
     count,
     // The title has the sum of all jumps, not the size of the one shown.
-    countText: `It went up ${count} times. The biggest jump, by ${worst.by}, is shown`,
+    countText: count === 1 ? "It went up once" : `It went up ${count} times. The biggest jump, by ${worst.by}, is shown`,
     evidence,
   };
 }
@@ -249,14 +255,10 @@ function downFindings(robot: Source, port: string, phases: Phase[]): Finding[] {
       severity: "serious",
       source: "robot",
       title: `CAN port ${port} went down`,
-      detail: [`Down for ${total(downs).toFixed(1)} s in total`],
+      detail: [`Down for ${totalSec(downs).toFixed(1)} s in total`],
       at: { start: worst.start, end: worst.end },
       count: downs.length,
       evidence: [{ label: `CAN port ${port} up`, unit: "", series: up, yesNo: true }],
     },
   ];
-}
-
-function total(periods: Interval[]): number {
-  return periods.reduce((sum, { start, end }) => sum + end - start, 0);
 }

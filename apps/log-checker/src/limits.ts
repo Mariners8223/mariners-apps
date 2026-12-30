@@ -6,6 +6,7 @@ export const limits = {
   motors: { totalA: 180, totalForSec: 1, partnerRatio: 1.5, partnerMin: 3, partnerMinW: 20, hotWarnC: 70, hotSeriousC: 90, frozenSec: 2, frozenActive: { volts: 1, duty: 0.1, amps: 1 } },
   connection: { delayMs: 50, loss: 0.1, forSec: 1, lostLoss: 0.99, lostForSec: 0.5, lostAfterSec: 1 },
   loops: { slowMs: 25, slowShare: 0.05 },
+  coverage: { missingSec: 2 },
   linkSec: 2,
 };
 export type Limits = typeof limits;
